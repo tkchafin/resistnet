@@ -111,7 +111,7 @@ def test_lattice_sites_and_absorption(samc_net, ref_net):
     lat = samc_net._lattice
     sites = list(samc_net._points_snapped.keys())
     assert samc_net._site_states == lat.states(sites)
-    assert samc_net.absorption == "none" and samc_net.pairs == "max"
+    assert samc_net.absorption == "none" and samc_net.pairs == "mean"
     assert np.count_nonzero(samc_net._R_lat) == 0
     R = ref_net._R_lat
     np.testing.assert_allclose(
@@ -189,17 +189,18 @@ def test_resistance_is_the_standard_models(samc_net):
 
 def test_combining_directions(samc_net, ref_net):
     # The distance between two sites combines the passage times of the two
-    # directions: their maximum (default) or their mean
+    # directions: their mean (default) or their maximum
     import resistnet.resist_dist as rd
     T = np.array([[0.0, 3.0, 5.0], [1.0, 0.0, 2.0], [4.0, 6.0, 0.0]])
-    np.testing.assert_array_equal(samc_net.pair_distance(T),
-                                  np.maximum(T, T.T))
+    np.testing.assert_array_equal(samc_net.pair_distance(T), (T + T.T) / 2)
     np.testing.assert_array_equal(ref_net.pair_distance(T), (T + T.T) / 2)
+    np.testing.assert_array_equal(rd.combine_directions(T, "max"),
+                                  np.maximum(T, T.T))
     with pytest.raises(ValueError):
         rd.combine_directions(T, "min")
     # The settings are part of the model's specification
     spec = samc_net.model_spec(model({"run_mm_cyr": (1.0, 0, 1)}) + [5.0])
-    assert spec["absorption"] == "none" and spec["pairs"] == "max"
+    assert spec["absorption"] == "none" and spec["pairs"] == "mean"
     with pytest.raises(ValueError):
         ResistanceNetworkSAMC.__init__(
             ResistanceNetworkSAMC.__new__(ResistanceNetworkSAMC), None,
@@ -680,7 +681,7 @@ def test_simulate_samc_matches_fitted_model(tmp_path):
         ind += [1, s["WEIGHT"], s["TRANSFORM"], s["SHAPE"], 0]
     T = CFPT(net._transition_matrix(ind + [20.0, -0.02]),
              net._site_states, net._R_lat)
-    fitted = pd.DataFrame(np.maximum(T, T.T),
+    fitted = pd.DataFrame((T + T.T) / 2,  # the default pairs, mean
                           index=list(net._points_labels.values()),
                           columns=list(net._points_labels.values()))
     fitted.index = fitted.index.astype(str)
@@ -712,7 +713,7 @@ def test_simulate_samc_directional(tmp_path):
         verbose=False)
     T = CFPT(net._transition_matrix([1, 0.3, 0, 1, 1, 20.0, 0.0]),
              net._site_states, net._R_lat)
-    fitted = pd.DataFrame(np.maximum(T, T.T),
+    fitted = pd.DataFrame((T + T.T) / 2,  # the default pairs, mean
                           index=list(net._points_labels.values()),
                           columns=list(net._points_labels.values()))
     for df in (fitted, sim):

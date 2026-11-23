@@ -69,7 +69,7 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
                  length_col="LENGTH_KM", infer_origin="NEXT_DOWN",
                  origin=None, out="out", verbose=True, minimize=False,
                  ne=100, max_resist=1000, fix_resist=None, max_flow=0.1,
-                 cell_km=1.0, absorption="none", pairs="max"):
+                 cell_km=1.0, absorption="none", pairs="mean"):
         """
         Constructs all the necessary attributes for the ResistanceNetwork
         object.
@@ -113,13 +113,18 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
                         at a site is absorbed with probability 1/(2 Ne) per
                         visit.
             pairs (str): How the passage times of the two directions
-                        between two sites are combined: "max" (default) or
-                        "mean". With absorption "none" and pairs "max", the
-                        flow term recovered the direction of gene flow in
-                        simulations, the walker moving like a lineage traced
-                        back in time (a negative rate = gene flow biased
-                        downstream); with absorption at the sites or the
-                        mean, it did not.
+                        between two sites are combined: "mean" (default) or
+                        "max". With no resistance, flow or absorption, the
+                        mean is exactly the network distance, so SAMC's
+                        distance model is distance; the maximum is distance
+                        times an effect of position (on a line, pairs near
+                        either end get up to 1.86 times their distance),
+                        which resistance surfaces and the flow term can
+                        absorb. With gene flow biased downstream (an
+                        individual-based simulation, and the coalescent
+                        model's exact expectation), the flow term's sign
+                        was right with either (negative: the walker moves
+                        like a lineage traced back in time).
         """
         self.network = network
         self.shapefile = shapefile
@@ -1290,7 +1295,7 @@ class ResistanceNetworkSAMCWorker(ResistanceNetworkSAMC):
                  gendist, adj, origin, allSymmetric, fixAsym=False,
                  max_resist=1000, fix_resist=None, max_flow=0.1,
                  lattice=None, site_states=None, R_lat=None, cell_km=1.0,
-                 absorption="none", pairs="max"):
+                 absorption="none", pairs="mean"):
 
         self.network = network
         self.pop_agg = pop_agg
@@ -1366,7 +1371,7 @@ class SimResistanceNetworkSAMC(SimResistanceNetwork):
     def __init__(self, network, reachid_col, length_col, verbose=False,
                  seed=None, ne=100, max_resistance=100.0, flow=0.0,
                  infer_origin="NEXT_DOWN", cell_km=1.0, absorption="none",
-                 pairs="max", max_flow=0.1):
+                 pairs="mean", max_flow=0.1):
         super().__init__(network, reachid_col, length_col, verbose=verbose,
                          seed=seed)
         self.ne = ne

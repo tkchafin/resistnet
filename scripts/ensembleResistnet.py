@@ -312,7 +312,7 @@ class ParseArgs:
         self.ne = 100
         self.cell_km = 1.0
         self.samc_absorption = "none"
-        self.samc_pairs = "max"
+        self.samc_pairs = "mean"
         self.model = None
 
     def check_mandatory_options(self):
@@ -458,8 +458,8 @@ class ParseArgs:
             "      lattice (km) [default=1]\n"
             "--samc_absorption: none or sites, as for runResistnet.py\n"
             "      [default=none]\n"
-            "--samc_pairs: max or mean, as for runResistnet.py\n"
-            "      [default=max]\n"
+            "--samc_pairs: mean or max, as for runResistnet.py\n"
+            "      [default=mean]\n"
         )
 
         print()

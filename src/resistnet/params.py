@@ -212,7 +212,7 @@ class parseArgs:
         )
         parser.add_argument(
             '--samc_pairs', type=str, choices=['max', 'mean'],
-            default='max',
+            default='mean',
             help=('SAMC: how the passage times of the two directions '
                   'between two sites are combined')
         )

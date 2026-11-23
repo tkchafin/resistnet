@@ -75,7 +75,7 @@ class ParseArgs:
         self.flow = 0.0
         self.cell_km = 1.0
         self.samc_absorption = "none"
-        self.samc_pairs = "max"
+        self.samc_pairs = "mean"
         self.infer_origin = "NEXT_DOWN"
 
         # First pass to see if help menu was called
@@ -164,7 +164,7 @@ SAMC (directional) simulations:
         (km; default=1)
     --samc_absorption: none or sites, as for runResistnet.py
         (default=none)
-    --samc_pairs: max or mean, as for runResistnet.py (default=max)
+    --samc_pairs: mean or max, as for runResistnet.py (default=mean)
     --infer_origin: Next downstream reach attribute (def=NEXT_DOWN)
 """)
         sys.exit()

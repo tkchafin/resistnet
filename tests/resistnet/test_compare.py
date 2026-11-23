@@ -126,7 +126,7 @@ def test_run_both_models_layout(tmp_path):
         assert os.path.exists(os.path.join(out, f"nmt.{ext}.tsv"))
 
     # The pairwise tables: genetic distances as in the input, and model
-    # distances as in the written matrices (SAMC: the larger of the two
+    # distances as in the written matrices (SAMC: the mean of the two
     # directions, by default)
     gen = pd.read_csv(os.path.join(DATA, "nmt.popGenDistMat.txt"),
                       sep="\t", index_col=0)
@@ -142,7 +142,7 @@ def test_run_both_models_layout(tmp_path):
         M = pd.read_csv(f"{prefix}.Model-Best.{kind}.tsv", sep="\t",
                         index_col=0)
         M.columns = M.columns.astype(str)
-        combine = max if model == "samc" else (lambda x, y: (x + y) / 2)
+        combine = (lambda x, y: (x + y) / 2)  # SAMC: the mean, its default
         np.testing.assert_allclose(
             pw["best_model_distance"],
             [combine(M.loc[a, b], M.loc[b, a])

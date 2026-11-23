@@ -90,7 +90,7 @@ def test_samc_defaults():
         assert args.max_flow == 0.1
         assert not args.fixFlow
         assert args.samc_absorption == "none"
-        assert args.samc_pairs == "max"
+        assert args.samc_pairs == "mean"
         assert not args.fixAsym
 
 
