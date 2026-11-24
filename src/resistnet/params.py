@@ -227,6 +227,18 @@ class parseArgs:
                   'the coalescence rates relative to the movement rates')
         )
         parser.add_argument(
+            '--coal_prefit', action='store_true',
+            help=('Coalescent model: pre-fit the density before the search '
+                  '(flow alone profiled over --coal_density_range; the '
+                  'best is kept fixed in the search and counted as one '
+                  'parameter); replaces --coal_density')
+        )
+        parser.add_argument(
+            '--coal_density_range', type=float, nargs=2,
+            default=[10.0, 1e6], metavar=('LO', 'HI'),
+            help='Coalescent model: density range of the pre-fit (per km)'
+        )
+        parser.add_argument(
             '--cell_km', type=float, default=1.0,
             help=('SAMC: distance between neighbouring states of the '
                   "lattice the walker moves on (km; samc's cell size)")

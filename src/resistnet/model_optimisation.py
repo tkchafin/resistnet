@@ -458,6 +458,9 @@ class ModelRunner:
             worker_args['cell_km'] = self.resistance_network.cell_km
             worker_args['absorption'] = self.resistance_network.absorption
             worker_args['pairs'] = self.resistance_network.pairs
+        if worker_type == "coalescent":
+            worker_args['density_k'] = getattr(self.resistance_network,
+                                               "density_k", 0)
 
         fd, self._worker_args_file = tempfile.mkstemp(
             prefix="resistnet_worker_", suffix=".pkl")
