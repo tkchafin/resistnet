@@ -130,6 +130,7 @@ if __name__ == "__main__":
     (["--samc"], "samc", ["samc"]),
     (["--model", "samc"], "samc", ["samc"]),
     (["--model", "both"], "both", ["resistance", "samc"]),
+    (["--model", "all"], "all", ["resistance", "samc", "coalescent"]),
     (["--model", "samc", "--samc"], "samc", ["samc"]),
 ])
 def test_model_option(opts, model, models):

@@ -1,7 +1,7 @@
 """
 Interactive HTML report of a ResistNet run (runResistnet.py -o DIR/NAME):
 DIR/NAME/NAME.report.html, with Plotly figures of each model's results
-and, with --model both, of their comparison.
+and, with --model all or both, of their comparison.
 
 The report is built only from the run's output files (each figure from a
 table the run writes), so it can be rebuilt with reportResistnet.py, and
@@ -667,7 +667,7 @@ def fig_joint_importance(importance, families):
                           + " models<extra></extra>"))
     fig.update_layout(**plotly_layout(
         barmode="stack", height=max(240, 44 * len(imp) + 120),
-        title="Variable importance over both families"))
+        title="Variable importance over all families"))
     fig.update_xaxes(title="Relative importance (summed Akaike weight of "
                      "the models with the variable)", range=[0, 1.05])
     fig.update_yaxes(gridcolor="rgba(0,0,0,0)")
