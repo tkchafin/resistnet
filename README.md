@@ -90,7 +90,8 @@ usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [--fixAsym] [--max_flow MAX_FLOW] [--fixFlow]
                        [--samc_absorption {none,sites}]
                        [--samc_pairs {max,mean}] [--coal_cell_km COAL_CELL_KM]
-                       [--coal_density COAL_DENSITY] [--cell_km CELL_KM]
+                       [--coal_density COAL_DENSITY] [--coal_prefit]
+                       [--coal_density_range LO HI] [--cell_km CELL_KM]
                        [-a AWSUM] [--use_full] [--report_all]
 
 Optimise resistance networks using Tree-structured Parzen Estimators (TPE)
@@ -198,6 +199,14 @@ options:
                         Coalescent model: population per km of river, setting
                         the coalescence rates relative to the movement rates
                         (default: 1000.0)
+  --coal_prefit         Coalescent model: pre-fit the density before the
+                        search (flow alone profiled over --coal_density_range;
+                        the best is kept fixed in the search and counted as
+                        one parameter); replaces --coal_density (default:
+                        False)
+  --coal_density_range LO HI
+                        Coalescent model: density range of the pre-fit (per
+                        km) (default: [10.0, 1000000.0])
   --cell_km CELL_KM     SAMC: distance between neighbouring states of the
                         lattice the walker moves on (km; samc's cell size)
                         (default: 1.0)
@@ -496,7 +505,7 @@ On the river, ResistNet uses:
 
 * a lattice of the river with points at confluences, tips, the outlet and the sites, and about `--coal_cell_km` apart in between (default 5 km), whatever the reaches' boundaries (the coalescence times need a system the size of the number of pairs of points, so the points are kept few);
 * movement rates from the standard model's resistance per km (ResistanceGA's surface): the rate of a lineage at point x moving to its neighbour y is the link's conductance (1 / the reaches' resistances per km in series over the river it covers), divided by the length of river around x, a finite-volume version of a diffusion along the river, so that results don't depend on the lattice's spacing;
-* coalescence rates 1 / (density x length of river around each point), the population living there (`--coal_density`, default 1000 per km: on the example data, fits do not change from 100 per km up);
+* coalescence rates 1 / (density x length of river around each point), the population living there (`--coal_density`, default 1000 per km: on the example data, fits do not change from 100 per km up). The density is a hyperparameter and is not searched, but `--coal_prefit` fits it before the search: flow alone (the flow term with its rate refitted, as `coal_flow`) is profiled over a log grid half a decade apart (`--coal_density_range`, default 10 to 10<sup>6</sup> per km) and refined around the best, with distance alone beside it (`densityProfile.tsv`). The best density is then fixed in the search and counted as one parameter in every coalescent model's AIC, the reference models `coal_distance` and `coal_flow` included. A best density at either end of the grid is reported as at the limit, with the AIC gained over the last half decade. With gene flow biased along the river the density matters, because the size of the flow rate depends on it. On individual-based simulations (RangeShifter, Black River network) biased downstream by 0.03 per km, flow alone fitted 84 AIC better at the pre-fitted density (252 per km) than at the default, its rate moved from -0.019 to -0.024, and a spurious variable that the search added at the default gained 136 AIC there and 20 at the pre-fitted density. With a bias of 0.01 per km, the pre-fitted density (255) gave flow alone with a rate of -0.0092, the truth being -0.01. Without bias, the profile was flat from about 300 per km up;
 * the flow term of the SAMC model, multiplying each move by exp(-rate x km moved upstream). The lineages move back in time, so **a negative rate means gene flow biased downstream**;
 * linearised F<sub>ST</sub> between sites from the coalescence times (Slatkin 1991), (C<sub>ij</sub> - C<sub>w</sub>) / C<sub>w</sub>, with C<sub>w</sub> the mean of the two within-site times, fitted with MLPE as the other models, so that their AICs can be compared.
 

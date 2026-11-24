@@ -45,6 +45,11 @@ def main():
         # Step 1: Initialise network
         network = build_network(params, model, prefix)
 
+        # The coalescent density, a hyperparameter: optionally pre-fitted
+        # here, then fixed in the search
+        if model == "coalescent" and params.coal_prefit:
+            network.prefit_density(*params.coal_density_range, oname=prefix)
+
         # write new output geodatabase
         if params.shapefile:
             network.write_geodataframe(prefix, params.output_driver)
