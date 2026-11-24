@@ -124,7 +124,13 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
                         individual-based simulation, and the coalescent
                         model's exact expectation), the flow term's sign
                         was right with either (negative: the walker moves
-                        like a lineage traced back in time).
+                        like a lineage traced back in time). Without bias,
+                        the maximum found false downstream directions on a
+                        branching network (8 of 10 simulated replicates,
+                        the mean 1); on a line, where a uniform bias leaves
+                        little trace, the mean sometimes claimed the
+                        reversed direction (5 of 40 biased replicates with
+                        a gain above 25 AIC, the maximum none).
         """
         self.network = network
         self.shapefile = shapefile
