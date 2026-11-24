@@ -84,10 +84,11 @@ usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [-S NSTART] [-C NCAND] [-G GAMMA]
                        [-f {aic,loglik,r2m,delta}] [--fixWeight] [--fixShape]
                        [--max_shape MAX_SHAPE] [--min_weight MIN_WEIGHT]
-                       [--model {resistance,samc,coalescent,both}] [--samc]
-                       [--sizes SIZES] [--ne NE] [--infer_origin INFER_ORIGIN]
-                       [--max_resist MAX_RESIST] [--fix_resist FIX_RESIST]
-                       [--fixAsym] [--max_flow MAX_FLOW] [--fixFlow]
+                       [--model {resistance,samc,coalescent,all,both}]
+                       [--samc] [--sizes SIZES] [--ne NE]
+                       [--infer_origin INFER_ORIGIN] [--max_resist MAX_RESIST]
+                       [--fix_resist FIX_RESIST] [--fixAsym]
+                       [--max_flow MAX_FLOW] [--fixFlow]
                        [--samc_absorption {none,sites}]
                        [--samc_pairs {max,mean}] [--coal_cell_km COAL_CELL_KM]
                        [--coal_density COAL_DENSITY] [--coal_prefit]
@@ -115,8 +116,8 @@ options:
   -t, --procs PROCS     Number of parallel processors (default: 1)
   -o, --out OUT         Output directory and prefix: -o DIR/NAME writes each
                         model's outputs to DIR/NAME/{model}/NAME.* (and, with
-                        --model both, the comparison to DIR/NAME/NAME.*)
-                        (default: output)
+                        --model all or both, the comparison to
+                        DIR/NAME/NAME.*) (default: output)
   -O, --output_driver {SHP,GPKG,GDB}
                         Output driver for annotated geodataframe (default:
                         GPKG)
@@ -154,15 +155,16 @@ options:
                         log-uniformly) (default: 15)
   --min_weight MIN_WEIGHT
                         Minimum weight parameter (default: 0.0)
-  --model {resistance,samc,coalescent,both}
+  --model {resistance,samc,coalescent,all,both}
                         Model to fit: resistance (sums of reach resistances
                         along the paths between sites; default), samc (spatial
                         absorbing Markov chain: conditional first passage
                         times among sites, allowing directional effects),
                         coalescent (Lundgren & Ralph's mean coalescence times
-                        among sites, allowing directional effects), or both
-                        (resistance and samc, fitted separately, then ranked
-                        together) (default: None)
+                        among sites, allowing directional effects), all (the
+                        three, fitted separately, then ranked together by
+                        AIC), or both (resistance and samc, fitted separately,
+                        then ranked together) (default: None)
   --samc                Same as --model samc (default: False)
   --sizes SIZES         SAMC: tsv with columns sample, size (effective
                         population sizes; absorption at each site is 1/(2 *
@@ -522,7 +524,7 @@ Checks: Lundgren & Ralph's own R code gives the same coalescence times (to 1e-12
 
 ### Interactive report <a name="html_report"></a>
 
-Every run also writes an interactive HTML report, `DIR/NAME/NAME.report.html` (for `-o DIR/NAME`), with Plotly figures of each model's results: the best model and reference models, the Hall of Fame, the variables' importance (and, for the standard model, distance's share of the best model's resistance per km), the best model's response to each variable (as ResistanceGA's `Plot.trans`, with the network's reaches marked), the fit to the genetic distances (hover for each pair of sites), and a map of the network coloured by the model-averaged or best model's resistances per km (on a log scale; or, for SAMC, the probabilities of moving downstream and upstream), with the sampling sites; and, with `--model both`, the comparison of the two models. The report works offline (one file, about 5 MB), and is built only from the run's output files, so it can be rebuilt (e.g. after editing them) with:
+Every run also writes an interactive HTML report, `DIR/NAME/NAME.report.html` (for `-o DIR/NAME`), with Plotly figures of each model's results: the best model and reference models, the Hall of Fame, the variables' importance (and, for the standard model, distance's share of the best model's resistance per km), the best model's response to each variable (as ResistanceGA's `Plot.trans`, with the network's reaches marked), the fit to the genetic distances (hover for each pair of sites), and a map of the network coloured by the model-averaged or best model's resistances per km (on a log scale; or, for SAMC, the probabilities of moving downstream and upstream), with the sampling sites; and, with `--model all` or `--model both`, the comparison of the models. The report works offline (one file, about 5 MB), and is built only from the run's output files, so it can be rebuilt (e.g. after editing them) with:
 
 ```
 reportResistnet.py -o DIR/NAME
@@ -532,7 +534,7 @@ Each figure's data is in one of the run's tables (e.g. `*.pairwise.tsv`, `*.Hall
 
 ### Comparing the two models <a name="compare"></a>
 
-With `--model both`, `ResistNet` fits the standard model and then the SAMC model, each with its own search, Hall of Fame, model averaging and outputs (in `DIR/NAME/resistance/` and `DIR/NAME/samc/`), and then ranks the models of both, with the reference models, by AIC. Both are fitted with the same MLPE to the same genetic distances, so their AICs are comparable; this is checked (the null and distance-only models of both must be identical). These outputs are written to `DIR/NAME/`:
+With `--model all`, `ResistNet` fits the standard model, the SAMC model and the coalescent model (`--model both`: the first two), each with its own search, Hall of Fame, model averaging and outputs (in `DIR/NAME/resistance/`, `DIR/NAME/samc/` and `DIR/NAME/coalescent/`), and then ranks the models of all of them, with the reference models, by AIC. They are fitted with the same MLPE to the same genetic distances, so their AICs are comparable; this is checked (the null and distance-only models must be identical). Each model keeps its own model average: averaging across model types is not done, since their distances measure different things (path resistance, passage time, coalescence time). The joint Akaike weights and variable importance below are a ranking device; differences of a few tens of AIC can be noise (pairwise MLPE overstates the evidence; see [Reading the flow rate](#samc)). These outputs are written to `DIR/NAME/`:
 
 | File Name                    | Description                                                                                                                                                                                              |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|

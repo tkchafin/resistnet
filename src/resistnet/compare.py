@@ -1,11 +1,13 @@
 """
-Compares the standard (resistance) and SAMC models fitted to the same
-genetic distances (runResistnet.py --model both): one ranking of the models
-of both, and of the reference models, by AIC with joint Akaike weights.
+Compares the models fitted to the same genetic distances
+(runResistnet.py --model all: the standard (resistance), SAMC and
+coalescent models; --model both: the first two): one ranking of the models
+of all of them, and of the reference models, by AIC with joint Akaike
+weights.
 
-Both models are fitted with the same MLPE to the same genetic distances, so
-their AICs are comparable; the reference models computed by both (null and
-distance_only) must therefore be the same, which is checked.
+The models are fitted with the same MLPE to the same genetic distances, so
+their AICs are comparable; the reference models computed by all of them
+(null and distance_only) must therefore be the same, which is checked.
 """
 import os
 import textwrap
@@ -165,9 +167,12 @@ def comparison_tables(runs, tol=1e-6):
             if ref in REFERENCES and ref not in refs:
                 refs[ref] = table.loc[ref]
     for ref, r in refs.items():
-        family, model, k = REFERENCES[ref]
+        family, model, _ = REFERENCES[ref]
         if ref in ("samc_flow", "coal_flow"):
             model += f" ({float(r['flow']):+.3f}/km)"
+        # k as written (the coalescent's references count a pre-fitted
+        # density, --coal_prefit)
+        k = int(round((float(r["aic"]) + 2 * float(r["loglik"])) / 2))
         rows.append({"family": family, "model": model, "k": k,
                      "loglik": float(r["loglik"]), "aic": float(r["aic"])})
         selected.append(set())
@@ -195,7 +200,7 @@ def comparison_tables(runs, tol=1e-6):
             "akaike_weight": part["akaike_weight"].sum()})
     summary = pd.DataFrame(summary)
 
-    # Relative importance over both families, and the part of it from
+    # Relative importance over all families, and the part of it from
     # each family's models
     variables = sorted(set().union(*selected))
     importance = pd.DataFrame({"variable": variables})
@@ -340,7 +345,7 @@ def plot_ranking(table, summary, path, top=15):
 
 def plot_importance(importance, families, path):
     """
-    Plots each variable's relative importance over both families, split
+    Plots each variable's relative importance over all families, split
     into the parts from each family's models.
     """
     imp = importance.iloc[::-1].reset_index(drop=True)
@@ -359,7 +364,7 @@ def plot_importance(importance, families, path):
     ax.set_xlim(0, 1.12)
     ax.set_xlabel("Relative importance (summed Akaike weight of the models "
                   "with the variable)", color=TEXT2, fontsize=8)
-    ax.set_title("Variable importance over both families", loc="left",
+    ax.set_title("Variable importance over all families", loc="left",
                  fontsize=10, color=TEXT, pad=20)
     _style(ax)
     _legend(ax, families, loc="lower right", bbox_to_anchor=(1.0, 1.0),

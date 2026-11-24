@@ -52,7 +52,7 @@ class parseArgs:
             help=(
                 'Output directory and prefix: -o DIR/NAME writes each '
                 "model's outputs to DIR/NAME/{model}/NAME.* (and, with "
-                '--model both, the comparison to DIR/NAME/NAME.*)'
+                '--model all or both, the comparison to DIR/NAME/NAME.*)'
             )
         )
         parser.add_argument(
@@ -145,7 +145,7 @@ class parseArgs:
         # Model and SAMC model options
         parser.add_argument(
             '--model', type=str,
-            choices=['resistance', 'samc', 'coalescent', 'both'],
+            choices=['resistance', 'samc', 'coalescent', 'all', 'both'],
             default=None,
             help=(
                 'Model to fit: resistance (sums of reach resistances along '
@@ -153,7 +153,8 @@ class parseArgs:
                 'Markov chain: conditional first passage times among sites, '
                 'allowing directional effects), coalescent (Lundgren & '
                 "Ralph's mean coalescence times among sites, allowing "
-                'directional effects), or both '
+                'directional effects), all (the three, fitted '
+                'separately, then ranked together by AIC), or both '
                 '(resistance and samc, fitted separately, then ranked '
                 'together)'
             )
@@ -274,8 +275,9 @@ class parseArgs:
             self.model = "samc" if self.samc else "resistance"
         elif self.samc and self.model != "samc":
             parser.error(f"--samc conflicts with --model {self.model}")
-        self.models = (["resistance", "samc"] if self.model == "both"
-                       else [self.model])
+        self.models = {"all": ["resistance", "samc", "coalescent"],
+                       "both": ["resistance", "samc"]}.get(
+                           self.model, [self.model])
         if self.max_resist <= 1:
             parser.error("--max_resist must be greater than 1")
         if self.fix_resist is not None and self.fix_resist < 1:
