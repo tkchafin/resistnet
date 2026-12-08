@@ -175,16 +175,14 @@ class ScorerCov(Scorer):
         self.half_logdet = float(np.log(np.diag(Lc)).sum())
 
 
-def make_scorer(net, likelihood="simulated", components=None, loci=4000,
-                seed=7, procs=1, verbose=True):
+def make_scorer(net, likelihood="locus", components=None, verbose=True):
     """
     The scorer of a likelihood:
 
-    * "reach": MLPE + reach effect (S = I), distance matrix only;
-    * "simulated": S simulated on the network under distance alone
-      (noise_cov.simulated_cov), distance matrix only;
-    * "locus": S from per-locus terms (components: dict pops, num, den[,
-      blocks], e.g. noise_cov.read_components()).
+    * "locus": S, the noise covariance of the pairwise distances, measured
+      from per-locus terms (components: dict pops, num, den[, blocks], e.g.
+      noise_cov.read_components() or noise_cov.vcf_components());
+    * "reach": MLPE + reach effect (S = I), distance matrix only.
 
     Returns:
         tuple: (scorer, info dict)
@@ -192,12 +190,6 @@ def make_scorer(net, likelihood="simulated", components=None, loci=4000,
     from resistnet import noise_cov as nc
     if likelihood == "reach":
         return Scorer(net), dict(likelihood="reach")
-    if likelihood == "simulated":
-        y = Scorer(net).y
-        S, Nc = nc.simulated_cov(net, float(np.median(y)), loci=loci,
-                                 seed=seed, procs=procs, verbose=verbose)
-        return ScorerCov(net, S), dict(likelihood="simulated",
-                                       simulated_loci=loci, density=Nc)
     if likelihood == "locus":
         if components is None:
             raise ValueError("the locus likelihood needs per-locus terms "

@@ -66,6 +66,40 @@ class parseArgs:
                 "into one locus, e.g. RAD loci), or all"
             )
         )
+        # SNP filtering of --vcf (SNPio) before distances and per-locus terms
+        parser.add_argument(
+            '--max_missing_ind', type=float, default=0.75,
+            help='With --vcf: drop individuals missing more than this '
+                 'proportion of the SNPs (1: off)'
+        )
+        parser.add_argument(
+            '--max_missing_locus', type=float, default=0.5,
+            help='With --vcf: drop SNPs missing in more than this proportion '
+                 'of the individuals (1: off)'
+        )
+        parser.add_argument(
+            '--max_missing_pop', type=float, default=0.75,
+            help='With --vcf: drop SNPs missing in more than this proportion '
+                 'of the individuals of any site (1: off)'
+        )
+        parser.add_argument(
+            '--min_maf', type=float, default=0.05,
+            help='With --vcf: drop SNPs with a minor allele frequency below '
+                 'this (0: off)'
+        )
+        parser.add_argument(
+            '--min_mac', type=int, default=0,
+            help='With --vcf: drop SNPs with a minor allele count below this '
+                 '(used instead of --min_maf when > 0)'
+        )
+        parser.add_argument(
+            '--one_snp_per_locus', action='store_true',
+            help='With --vcf: keep one random SNP per CHROM (e.g. RAD locus)'
+        )
+        parser.add_argument(
+            '--no_filter', action='store_true',
+            help='With --vcf: use the VCF as it is (no SNPio filtering)'
+        )
 
         # General options
         parser.add_argument(
@@ -182,18 +216,18 @@ class parseArgs:
         # Variable selection under the network likelihood (resistance model)
         parser.add_argument(
             '--likelihood', type=str,
-            choices=['simulated', 'locus', 'reach', 'mlpe'],
-            default='simulated',
+            choices=['locus', 'reach', 'mlpe'], default=None,
             help=(
                 'Resistance model: after the TPE search (scored by MLPE, as '
                 "ResistanceGA), select the model's variables stepwise under "
                 'a likelihood with the noise structure of a river network '
-                '(pairs whose paths share reaches share their drift): '
-                'simulated (noise covariance simulated on the '
-                'network; distance matrix only), locus (noise covariance '
-                'from per-locus terms: --locus_components or --vcf), reach '
-                '(MLPE + reach effect only), or mlpe (no selection: the TPE '
-                "search's models only, as ResistanceGA)"
+                '(pairs whose paths share reaches share their drift): locus '
+                '(the noise covariance of the pairwise distances, measured '
+                'from the per-locus data: --vcf or --locus_components; the '
+                'default when they are given), reach (MLPE + reach effect '
+                'only; the default with a distance matrix alone), or mlpe '
+                "(no selection: the TPE search's models only, as "
+                'ResistanceGA)'
             )
         )
         parser.add_argument(
@@ -201,10 +235,6 @@ class parseArgs:
             help=('AIC threshold per variable in the stepwise selection: a '
                   'variable must improve the AIC by this much to enter and '
                   'cost this much to leave')
-        )
-        parser.add_argument(
-            '--sim_loci', type=int, default=4000,
-            help='--likelihood simulated: loci simulated'
         )
         parser.add_argument(
             '--locus_components', type=str,
@@ -353,10 +383,24 @@ class parseArgs:
             parser.error("--vcf and -g/--inmat can't both be used")
         if self.vcf and not self.popmap:
             parser.error("--vcf needs --popmap")
-        if (self.likelihood == "locus" and not self.locus_components
-                and not self.vcf):
-            parser.error("--likelihood locus needs --locus_components (or "
-                         "--vcf)")
+        per_locus = bool(self.locus_components or self.vcf)
+        if self.likelihood == "locus" and not per_locus:
+            parser.error("--likelihood locus needs --vcf (or "
+                         "--locus_components)")
+        if self.likelihood is None:
+            # the default: the measured noise covariance when the per-locus
+            # data are there, the reach effect alone otherwise
+            self.likelihood = "locus" if per_locus else "reach"
+            self.likelihood_default = True
+        else:
+            self.likelihood_default = False
+        for k in ("max_missing_ind", "max_missing_locus", "max_missing_pop"):
+            if not 0 <= getattr(self, k) <= 1:
+                parser.error(f"--{k} must be between 0 and 1")
+        if not 0 <= self.min_maf < 0.5:
+            parser.error("--min_maf must be at least 0 and below 0.5")
+        if self.min_mac < 0:
+            parser.error("--min_mac must be at least 0")
         if self.select_thr < 0:
             parser.error("--select_thr must be at least 0")
         if self.max_resist <= 1:

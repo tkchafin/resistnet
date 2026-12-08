@@ -10,7 +10,7 @@ from resistnet.coalescent_network import ResistanceNetworkCoalescent
 from resistnet.model_optimisation import ModelRunnerTPE
 from resistnet.compare import write_comparison
 from resistnet.report import build_report
-from resistnet.utils import vcf_distances
+from resistnet.utils import filter_vcf, vcf_distances
 
 
 def main():
@@ -29,13 +29,35 @@ def main():
     # last part of --out
     name = os.path.basename(os.path.normpath(params.out))
 
-    # Genetic distances from a VCF, with autoStreamTree
+    # Genetic distances from a VCF: SNPio filtering, then autoStreamTree
+    params.vcf_used = params.vcf
     if params.vcf:
         os.makedirs(params.out, exist_ok=True)
+        if not params.no_filter:
+            print(f"Filtering {params.vcf} with SNPio (individuals missing "
+                  f"> {params.max_missing_ind:g}, SNPs missing > "
+                  f"{params.max_missing_locus:g} overall or > "
+                  f"{params.max_missing_pop:g} in a site, "
+                  + (f"minor allele count < {params.min_mac}"
+                     if params.min_mac > 0 else
+                     f"minor allele frequency < {params.min_maf:g}")
+                  + (", one SNP per locus" if params.one_snp_per_locus
+                     else "") + ")")
+            params.vcf_used, n = filter_vcf(
+                params.vcf, params.popmap, params.coords,
+                os.path.join(params.out, name),
+                max_missing_ind=params.max_missing_ind,
+                max_missing_locus=params.max_missing_locus,
+                max_missing_pop=params.max_missing_pop,
+                min_maf=params.min_maf, min_mac=params.min_mac,
+                one_snp_per_locus=params.one_snp_per_locus)
+            print(f"  kept {n['snps']} of {n['snps_in']} SNPs and "
+                  f"{n['inds']} of {n['inds_in']} individuals: "
+                  f"{params.vcf_used}")
         print(f"Computing genetic distances ({params.gendist}) among the "
-              f"sites from {params.vcf} with autoStreamTree")
+              f"sites from {params.vcf_used} with autoStreamTree")
         params.inmat = vcf_distances(
-            params.vcf, params.popmap, params.coords,
+            params.vcf_used, params.popmap, params.coords,
             os.path.join(params.out, name), dist=params.gendist,
             concat=params.concat)
         print(f"Genetic distances written to {params.inmat}\n")
@@ -116,11 +138,15 @@ def main():
         if model == "resistance" and params.likelihood != "mlpe":
             from resistnet.stepwise import run_selection
             print(f"\nSelecting variables (likelihood {params.likelihood}, "
-                  f"threshold {params.select_thr:g})\n")
+                  f"threshold {params.select_thr:g})")
+            if params.likelihood == "reach" and params.likelihood_default:
+                print("  No per-locus data (--vcf or --locus_components): "
+                      "the noise covariance cannot be measured, so the "
+                      "selection uses the reach effect alone.")
+            print()
             run_selection(network, prefix, likelihood=params.likelihood,
-                          thr=params.select_thr, sim_loci=params.sim_loci,
+                          thr=params.select_thr,
                           components=locus_components(params),
-                          seed=params.seed, procs=params.procs,
                           verbose=True)
         runs[model] = (network, runner, prefix)
 
@@ -143,9 +169,9 @@ def locus_components(params):
     from resistnet.noise_cov import read_components, vcf_components
     if params.locus_components:
         return read_components(params.locus_components)
-    print(f"Computing per-locus FST terms from {params.vcf} with "
+    print(f"Computing per-locus FST terms from {params.vcf_used} with "
           "autoStreamTree")
-    return vcf_components(params.vcf, params.popmap, params.coords,
+    return vcf_components(params.vcf_used, params.popmap, params.coords,
                           concat=params.concat)
 
 

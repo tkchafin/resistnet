@@ -1,84 +1,8 @@
-import os
-import tempfile
 
 import numpy as np
 import pytest
 
-import resistnet
 from resistnet import noise_cov as nc
-from resistnet import resist_dist as rd
-from resistnet.resistance_network import ResistanceNetwork
-
-DATA = os.path.join(os.path.dirname(resistnet.__file__), "data")
-VARS = ["run_mm_cyr", "dor_pc_pva"]
-
-
-@pytest.fixture(scope="module")
-def net():
-    with tempfile.TemporaryDirectory() as d:
-        yield ResistanceNetwork(
-            network=os.path.join(DATA, "nmt.network"),
-            shapefile=os.path.join(DATA, "nmt.gpkg"),
-            coords=os.path.join(DATA, "nmt.pointCoords.txt"),
-            variables=VARS, inmat=os.path.join(DATA, "nmt.popGenDistMat.txt"),
-            agg_opts={v: "ARITH" for v in VARS}, pop_agg="ARITH",
-            reachid_col="HYRIV_ID", length_col="LENGTH_KM",
-            out=os.path.join(d, "out"), verbose=False)
-
-
-def _circuit(M, a, b):
-    """resistance between demes a and b of the migration-rate graph M:
-    ground b and solve for the potential at a under a unit current (the
-    pseudo-inverse of the singular Laplacian is not reliable across
-    LAPACK builds)"""
-    L = np.diag(M.sum(1)) - M
-    keep = np.arange(len(L)) != b
-    x = np.linalg.solve(L[np.ix_(keep, keep)],
-                        (np.arange(len(L)) == a)[keep].astype(float))
-    return x[a - (a > b)]
-
-
-@pytest.mark.parametrize("ell", [2.0, 7.0])
-def test_deme_graph_resistance_is_the_models(net, ell):
-    # resistance between two sites' demes = the model's resistance distance
-    e = np.asarray(net.edge_resistances(
-        [1, 1.0, 1, 2.0, 1, 0.5, 3, 1.5, 40.0]), float)
-    b = nc.deme_graph(net, e, ell=ell)
-    R = rd.effectiveResistanceMatrix(net._points_snapped, net._inc, e)
-    R = np.asarray(R, float)
-    sd = b["site_deme"]
-    for i, j in [(0, 1), (2, 9), (4, 13)]:
-        r = _circuit(b["M"], sd[i], sd[j])
-        assert r == pytest.approx(R[i, j], rel=1e-6)
-
-
-def test_sim_loci_matches_expected_times():
-    # chain of 3 demes; one site at each end; ns = 2
-    M = np.array([[0, 2.0, 0], [2.0, 0, 1.0], [0, 1.0, 0]])
-    lam = 1.5
-    T = nc.expected_T(M, lam)
-    indptr, nbr, rate, outrate = nc.graph_csr(M)
-    sd = np.array([0, 2], np.int64)
-    W, B, _ = nc.sim_loci(indptr, nbr, rate, outrate, sd, 2, lam, 20000, 3)
-    assert W[:, 0].mean() == pytest.approx(T[0, 0], rel=0.03)
-    assert W[:, 1].mean() == pytest.approx(T[2, 2], rel=0.03)
-    assert B[:, 0, 1].mean() / 4 == pytest.approx(T[0, 2], rel=0.03)
-
-
-def test_calibrate_density(net):
-    b = nc.deme_graph(net, ell=4.0)
-    Nc = nc.calibrate_density(b["M"], b["site_deme"], 0.05)
-    med = np.median(nc.expected_linfst(b["M"], b["site_deme"], Nc))
-    assert med == pytest.approx(0.05, rel=0.01)
-
-
-def test_simulated_cov(net):
-    S, Nc = nc.simulated_cov(net, 0.05, loci=60, seed=1, ell=6.0)
-    n = len(net._points_snapped)
-    assert S.shape == (n * (n - 1) // 2,) * 2
-    assert np.allclose(S, S.T)
-    assert np.all(np.linalg.eigvalsh(S) > 0)
-    assert Nc > 0
 
 
 def _components(L=40, n=5, seed=2):
@@ -150,14 +74,3 @@ def test_read_components(tmp_path):
     S1, _, _ = nc.locus_cov(c, list("abcde"))
     S2, _, _ = nc.cov_from_components(num, den)
     assert np.allclose(S1, S2)
-
-
-def test_simulated_cov_processes(net):
-    # loci split between processes: a valid S at the same density
-    S1, Nc1 = nc.simulated_cov(net, 0.05, loci=100, seed=1, ell=6.0)
-    S2, Nc2 = nc.simulated_cov(net, 0.05, loci=100, seed=1, ell=6.0,
-                               procs=2)
-    assert Nc1 == pytest.approx(Nc2)
-    assert S2.shape == S1.shape and np.all(np.linalg.eigvalsh(S2) > 0)
-    d1, d2 = np.sqrt(np.diag(S1)), np.sqrt(np.diag(S2))
-    assert np.corrcoef(d1, d2)[0, 1] > 0.5

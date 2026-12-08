@@ -33,7 +33,7 @@ setup(
         "deap",
         "scipy",
         "scikit-learn",
-        "numba",
+        "snpio>=1.4.0",
         "autostreamtree"
     ],
     include_package_data=True,

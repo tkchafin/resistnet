@@ -137,29 +137,3 @@ def test_run_selection_skips_fixed_shapes(net, tmp_path):
         assert sw.run_selection(net, str(tmp_path / "x")) is None
     finally:
         net.fixShape = False
-
-
-def test_cli_selection(tmp_path):
-    # runResistnet.py with the default likelihood (simulated): the TPE
-    # search, then the selection's outputs in the resistance folder
-    import subprocess
-    import sys
-    script = os.path.join(os.path.dirname(__file__), "..", "..", "scripts",
-                          "runResistnet.py")
-    out = str(tmp_path / "run" / "nmt")
-    p = subprocess.run(
-        [sys.executable, script, "-n", os.path.join(DATA, "nmt.network"),
-         "-c", os.path.join(DATA, "nmt.pointCoords.txt"),
-         "-g", os.path.join(DATA, "nmt.popGenDistMat.txt"),
-         "--vars", "dor_pc_pva", "-i", "3", "-r", "1", "-S", "2", "-t", "1",
-         "--seed", "1", "--sim_loci", "60", "-o", out],
-        capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr[-2000:]
-    prefix = os.path.join(out, "resistance", "nmt")
-    sel = json.load(open(f"{prefix}.selection.json"))
-    assert sel["likelihood"] == "simulated"
-    assert sel["simulated_loci"] == 60 and sel["density"] > 0
-    assert set(sel["selected"]) <= {"dor_pc_pva"}
-    for ext in ("selected.tsv", "selected.edgeResistance.tsv",
-                "selection.log", "HallOfFame.tsv"):
-        assert os.path.exists(f"{prefix}.{ext}")

@@ -85,7 +85,7 @@ def test_run_with_vcf(site_coords, tmp_path):
         [sys.executable, script, "-s", os.path.join(AST, "test.shp"),
          "-c", site_coords, "--vcf", VCF, "--popmap", POPMAP,
          "--gendist", "FST", "--vars", "dor_pc_pva", "-i", "3", "-r", "1",
-         "-S", "2", "-t", "1", "--seed", "1",
+         "-S", "2", "-t", "1", "--seed", "1", "--no_filter",
          "--likelihood", "mlpe", "-o", out],
         capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-2000:]
@@ -123,3 +123,48 @@ def test_vcf_components_match_distances(site_coords, tmp_path, concat):
     assert np.all(full[~pos] <= 1e-10)
     assert S.shape == (len(y), len(y))
     assert np.all(np.linalg.eigvalsh(S) > 0)
+
+
+def test_filter_vcf(site_coords, tmp_path):
+    # SNPio filtering: the sites' individuals only, fewer SNPs with a
+    # stricter minor allele frequency, distances computed from the result
+    import pysam
+    out = str(tmp_path / "x")
+    gz, n = utils.filter_vcf(VCF, POPMAP, site_coords, out)
+    assert os.path.exists(gz) and os.path.exists(gz + ".tbi")
+    with pysam.VariantFile(gz) as fh:
+        samples = set(fh.header.samples)
+        nrec = sum(1 for _ in fh.fetch())
+    pops = read_popmap(POPMAP)
+    assert {pops[i] for i in samples} == set(SITES)
+    assert nrec == n["snps"] <= n["snps_in"]
+    _, n2 = utils.filter_vcf(VCF, POPMAP, site_coords, str(tmp_path / "y"),
+                             min_maf=0.2)
+    assert n2["snps"] < n["snps"]
+    mat = pd.read_csv(utils.vcf_distances(gz, POPMAP, site_coords, out),
+                      sep="\t", index_col=0)
+    assert list(mat.index) == SITES
+
+
+def test_cli_selection_from_vcf(site_coords, tmp_path):
+    # runResistnet.py with the defaults and a VCF: SNPio filtering, the TPE
+    # search, then the selection under the measured noise covariance
+    import json
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "scripts",
+                          "runResistnet.py")
+    out = str(tmp_path / "run" / "test")
+    p = subprocess.run(
+        [sys.executable, script, "-s", os.path.join(AST, "test.shp"),
+         "-c", site_coords, "--vcf", VCF, "--popmap", POPMAP,
+         "--vars", "dor_pc_pva", "-i", "3", "-r", "1", "-S", "2", "-t", "1",
+         "--seed", "1", "-o", out],
+        capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-2000:]
+    assert os.path.exists(os.path.join(out, "test.filtered.vcf.gz"))
+    prefix = os.path.join(out, "resistance", "test")
+    sel = json.load(open(f"{prefix}.selection.json"))
+    assert sel["likelihood"] == "locus"
+    assert set(sel["selected"]) <= {"dor_pc_pva"}
+    for ext in ("selected.tsv", "selected.edgeResistance.tsv",
+                "selection.log", "HallOfFame.tsv"):
+        assert os.path.exists(f"{prefix}.{ext}")

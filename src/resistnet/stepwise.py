@@ -509,9 +509,8 @@ def start_model(hof_file, cols):
     return spec, K
 
 
-def run_selection(net, prefix, likelihood="simulated", thr=6.0,
-                  sim_loci=4000, components=None, seed=7, procs=1,
-                  verbose=True):
+def run_selection(net, prefix, likelihood="locus", thr=6.0,
+                  components=None, verbose=True):
     """
     Stepwise selection after a TPE search of the resistance model: from
     the search's best model (<prefix>.HallOfFame.tsv) and from distance
@@ -536,7 +535,6 @@ def run_selection(net, prefix, likelihood="simulated", thr=6.0,
             print(s, flush=True)
     try:
         sc, info = make_scorer(net, likelihood, components=components,
-                               loci=sim_loci, seed=seed, procs=procs,
                                verbose=verbose)
         log(f"Stepwise selection, likelihood {likelihood}, threshold "
             f"{thr:g} AIC per variable")
