@@ -146,3 +146,57 @@ def test_mlpe_matches_resistancega_lme4_nmt(surface):
     assert res["loglik_null"] == pytest.approx(ref["loglik_null"], abs=1e-6)
     assert -res["aic"] == pytest.approx(ref["AIC"], abs=1e-5)
     assert res["r2m"] == pytest.approx(ref["r2m_MuMIn"], abs=1e-6)
+
+
+def _tree_data(npop=8, seed=1):
+    """A random tree (one edge per node beyond the first) with pairwise path
+    incidence, edge resistances and noisy pairwise distances."""
+    rng = np.random.default_rng(seed)
+    parent = [None] + [int(rng.integers(0, i)) for i in range(1, npop)]
+    e = rng.uniform(0.5, 3.0, npop - 1)   # edge i joins node i + 1 to parent
+
+    def path(i):
+        out = []
+        while parent[i] is not None:
+            out.append(i - 1)
+            i = parent[i]
+        return out
+    iu = np.triu_indices(npop, 1)
+    A = np.zeros((len(iu[0]), npop - 1))
+    for k, (i, j) in enumerate(zip(*iu)):
+        a, b = set(path(i)), set(path(j))
+        A[k, list(a ^ b)] = 1
+    u = rng.normal(0, 0.3, npop - 1) * np.sqrt(e)
+    X = np.zeros((npop, npop))
+    Y = np.zeros((npop, npop))
+    X[iu] = A @ e
+    Y[iu] = A @ (e + u) + rng.normal(0, 0.1, len(iu[0]))
+    return X + X.T, Y + Y.T, A, e
+
+
+def test_gls_edge_eta0_matches_gls_mlpe():
+    X, Y, A, e = _tree_data()
+    iu = np.triu_indices(X.shape[0], 1)
+    y, x = Y[iu], X[iu]
+    D = np.column_stack((np.ones_like(x), x))
+    Z = np.zeros((len(y), X.shape[0]))
+    Z[np.arange(len(y)), iu[0]] = 1
+    Z[np.arange(len(y)), iu[1]] = 1
+    parts = mlpe._edge_parts(y, D, Z, A, e)
+    for rho in (0.05, 0.2, 0.45):
+        tau = rho / (1 - 2 * rho)
+        b0, s0, l0 = mlpe.gls_mlpe(y, D, Z.T, rho)
+        b1, s1, l1 = mlpe.gls_edge(parts, tau, 0.0)
+        assert np.allclose(b0, b1)
+        assert l1 == pytest.approx(l0, abs=1e-8)
+
+
+def test_mlpe_edge_nests_mlpe():
+    # the edge model contains MLPE (eta = 0): its ML log-likelihood is at
+    # least MLPE's, and its AIC counts one more variance parameter
+    X, Y, A, e = _tree_data(npop=10, seed=3)
+    r0 = mlpe.MLPE(Y, X)
+    r1 = mlpe.MLPE_edge(Y, X, A, e)
+    assert list(r1.columns) == list(r0.columns)
+    assert r1.loglik[0] >= r0.loglik[0] - 1e-6
+    assert -r1.aic[0] == pytest.approx(2 * 5 - 2 * r1.loglik[0])

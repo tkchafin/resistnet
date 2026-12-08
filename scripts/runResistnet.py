@@ -97,6 +97,17 @@ def main():
             n_candidates=params.ncand,
             gamma=params.gamma
         )
+        # Step 2b: resistance model: stepwise variable selection under the
+        # network likelihood, from the TPE search's best model and from
+        # distance alone
+        if model == "resistance" and params.likelihood != "mlpe":
+            from resistnet.stepwise import run_selection
+            print(f"\nSelecting variables (likelihood {params.likelihood}, "
+                  f"threshold {params.select_thr:g})\n")
+            run_selection(network, prefix, likelihood=params.likelihood,
+                          thr=params.select_thr, sim_loci=params.sim_loci,
+                          components=locus_components(params),
+                          seed=params.seed, verbose=True)
         runs[model] = (network, runner, prefix)
 
     # Step 3: With both models, rank their models together
@@ -107,6 +118,15 @@ def main():
     # models; the coalescent model's outputs are not in it yet)
     if any(m in runs for m in ("resistance", "samc")):
         build_report(params.out)
+
+
+def locus_components(params):
+    """Per-locus FST terms for --likelihood locus (autoStreamTree's
+    --locus_components output), or None"""
+    if params.likelihood != "locus":
+        return None
+    from resistnet.noise_cov import read_components
+    return read_components(params.locus_components)
 
 
 def build_network(params, model, prefix):

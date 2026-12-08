@@ -26,6 +26,7 @@ requirements:
   - pandas>2
   - matplotlib
   - scikit-learn
+  - numba
   - lightgbm
   - seaborn
   - plotly

@@ -142,6 +142,40 @@ class parseArgs:
             help='Minimum weight parameter'
         )
 
+        # Variable selection under the network likelihood (resistance model)
+        parser.add_argument(
+            '--likelihood', type=str,
+            choices=['simulated', 'locus', 'reach', 'mlpe'],
+            default='simulated',
+            help=(
+                'Resistance model: after the TPE search (scored by MLPE, as '
+                "ResistanceGA), select the model's variables stepwise under "
+                'a likelihood with the noise structure of a river network '
+                '(pairs whose paths share reaches share their drift): '
+                'simulated (default: noise covariance simulated on the '
+                'network; distance matrix only), locus (noise covariance '
+                'from per-locus terms: --locus_components or --vcf), reach '
+                '(MLPE + reach effect only), or mlpe (no selection: the TPE '
+                "search's models only, as ResistanceGA)"
+            )
+        )
+        parser.add_argument(
+            '--select_thr', type=float, default=6.0,
+            help=('AIC threshold per variable in the stepwise selection: a '
+                  'variable must improve the AIC by this much to enter and '
+                  'cost this much to leave (default 6)')
+        )
+        parser.add_argument(
+            '--sim_loci', type=int, default=4000,
+            help='--likelihood simulated: loci simulated (default 4000)'
+        )
+        parser.add_argument(
+            '--locus_components', type=str,
+            help=("--likelihood locus: autoStreamTree's per-locus FST terms "
+                  '(<out>.locusComponents.npz from autoStreamTree '
+                  '--locus_components)')
+        )
+
         # Model and SAMC model options
         parser.add_argument(
             '--model', type=str,
@@ -278,6 +312,12 @@ class parseArgs:
         self.models = {"all": ["resistance", "samc", "coalescent"],
                        "both": ["resistance", "samc"]}.get(
                            self.model, [self.model])
+        if (self.likelihood == "locus" and not self.locus_components
+                and not getattr(self, "vcf", None)):
+            parser.error("--likelihood locus needs --locus_components (or "
+                         "--vcf)")
+        if self.select_thr < 0:
+            parser.error("--select_thr must be at least 0")
         if self.max_resist <= 1:
             parser.error("--max_resist must be greater than 1")
         if self.fix_resist is not None and self.fix_resist < 1:

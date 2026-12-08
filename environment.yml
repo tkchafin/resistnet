@@ -15,6 +15,7 @@ dependencies:
   - pandas>2
   - matplotlib
   - scikit-learn
+  - numba
   - seaborn
   - plotly
   - geopandas

@@ -31,6 +31,8 @@ setup(
         "geopy",
         "hyperopt",
         "scipy",
+        "scikit-learn",
+        "numba",
         "autostreamtree"
     ],
     include_package_data=True,
