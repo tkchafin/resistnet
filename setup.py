@@ -30,6 +30,7 @@ setup(
         "momepy",
         "geopy",
         "hyperopt",
+        "deap",
         "scipy",
         "scikit-learn",
         "numba",

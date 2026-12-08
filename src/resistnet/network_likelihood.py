@@ -176,7 +176,7 @@ class ScorerCov(Scorer):
 
 
 def make_scorer(net, likelihood="simulated", components=None, loci=4000,
-                seed=7, verbose=True):
+                seed=7, procs=1, verbose=True):
     """
     The scorer of a likelihood:
 
@@ -195,7 +195,7 @@ def make_scorer(net, likelihood="simulated", components=None, loci=4000,
     if likelihood == "simulated":
         y = Scorer(net).y
         S, Nc = nc.simulated_cov(net, float(np.median(y)), loci=loci,
-                                 seed=seed, verbose=verbose)
+                                 seed=seed, procs=procs, verbose=verbose)
         return ScorerCov(net, S), dict(likelihood="simulated",
                                        simulated_loci=loci, density=Nc)
     if likelihood == "locus":

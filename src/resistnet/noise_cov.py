@@ -391,8 +391,14 @@ def site_order(net):
     return [net._points_labels[k] for k in net._points_snapped.keys()]
 
 
+def _sim_chunk(args):
+    """sim_loci for one chunk of loci (a worker process)"""
+    W, B, _ = sim_loci(*args)
+    return W, B
+
+
 def simulated_cov(net, target, reach_r=None, loci=4000, ns=10, seed=7,
-                  ell=None, max_demes=600, verbose=False):
+                  ell=None, max_demes=300, procs=1, verbose=False):
     """
     S simulated on the network (distance alone unless reach_r is given),
     with the coalescent density set so that the median expected linearised
@@ -407,25 +413,47 @@ def simulated_cov(net, target, reach_r=None, loci=4000, ns=10, seed=7,
         ns (int): lineages per site.
         seed (int): random seed.
         ell (float, optional): deme spacing (km); default 2 km, coarser for
-            large networks so that there are at most max_demes demes.
+            large networks (river km / max_demes), since the simulation's
+            time grows with the number of demes.
+        procs (int): processes; loci are split among them (each chunk with
+            its own seed).
 
     Returns:
         tuple: (S, Nc)
     """
+    import time
     if not np.isfinite(target) or target <= 0:
         target = 0.05
+    seed = int(seed) % (2 ** 31 - 1)    # numpy's seeds are 32-bit
     total = float(np.sum(net._lengths))
     if ell is None:
         ell = max(2.0, total / max_demes)
     b = deme_graph(net, reach_r, ell=ell)
     Nc = calibrate_density(b["M"], b["site_deme"], target)
+    procs = max(1, min(int(procs), loci // 50 or 1))
     if verbose:
         print(f"Simulating the noise covariance: {loci} loci, {ns} lineages "
-              f"per site, {b['ndemes']} demes ({ell:g} km), density "
-              f"{Nc:.0f}", flush=True)
+              f"per site, {b['ndemes']} demes ({ell:.3g} km), density "
+              f"{Nc:.0f}, {procs} process(es)", flush=True)
+    t0 = time.time()
     indptr, nbr, rate, outrate = graph_csr(b["M"])
-    W, B, _ = sim_loci(indptr, nbr, rate, outrate, b["site_deme"], ns,
-                       1.0 / Nc, loci, seed)
+    lam = 1.0 / Nc
+    sd = b["site_deme"]
+    if procs == 1:
+        W, B, _ = sim_loci(indptr, nbr, rate, outrate, sd, ns, lam, loci,
+                           seed)
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+        from multiprocessing import get_context
+        sizes = [len(c) for c in np.array_split(np.arange(loci), procs)]
+        jobs = [(indptr, nbr, rate, outrate, sd, ns, lam, n, seed + 7919 * k)
+                for k, n in enumerate(sizes)]
+        with ProcessPoolExecutor(procs, mp_context=get_context("spawn")) as ex:
+            res = list(ex.map(_sim_chunk, jobs))
+        W = np.concatenate([r[0] for r in res])
+        B = np.concatenate([r[1] for r in res])
+    if verbose:
+        print(f"  simulated in {time.time() - t0:.0f} s", flush=True)
     S, _, _ = cov_from_times(W, B, ns)
     return S, Nc
 
@@ -436,6 +464,22 @@ def read_components(path):
     out = dict(pops=[str(x) for x in d["pops"]], num=d["num"], den=d["den"])
     out["blocks"] = d["blocks"] if "blocks" in d.files else None
     return out
+
+
+def vcf_components(vcf, popmap, coords, concat="none"):
+    """
+    Per-locus Weir & Cockerham terms of the sites in coords from a VCF and
+    a population map, with autoStreamTree (>= 1.2.0)
+    population_locus_components(); concat as autoStreamTree's -C ("none":
+    each SNP a locus, jackknifed in blocks of the CHROM; "loc": the SNPs
+    of each CHROM one locus).
+    """
+    from autostreamtree.functions import (population_locus_components,
+                                          read_popmap)
+    from resistnet.utils import read_points_table
+    sites = set(read_points_table(coords)["sample"])
+    inds = {i: s for i, s in read_popmap(popmap).items() if s in sites}
+    return population_locus_components(vcf, inds, concat=concat)
 
 
 def locus_cov(comp, names, blocks=True):

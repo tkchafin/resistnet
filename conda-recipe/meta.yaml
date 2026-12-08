@@ -38,7 +38,7 @@ requirements:
   - nlopt
   - mantel
   # with autostreamtree.network (river network functions)
-  - autostreamtree
+  - autostreamtree >=1.2.0
 
 #build:
 #  noarch: python

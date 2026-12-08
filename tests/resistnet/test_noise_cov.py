@@ -43,8 +43,8 @@ def test_deme_graph_resistance_is_the_models(net, ell):
     R = np.asarray(R, float)
     sd = b["site_deme"]
     for i, j in [(0, 1), (2, 9), (4, 13)]:
-        assert _circuit(b["M"], sd[i], sd[j]) == pytest.approx(R[i, j],
-                                                              rel=1e-6)
+        r = _circuit(b["M"], sd[i], sd[j])
+        assert r == pytest.approx(R[i, j], rel=1e-6)
 
 
 def test_sim_loci_matches_expected_times():
@@ -145,3 +145,14 @@ def test_read_components(tmp_path):
     S1, _, _ = nc.locus_cov(c, list("abcde"))
     S2, _, _ = nc.cov_from_components(num, den)
     assert np.allclose(S1, S2)
+
+
+def test_simulated_cov_processes(net):
+    # loci split between processes: a valid S at the same density
+    S1, Nc1 = nc.simulated_cov(net, 0.05, loci=100, seed=1, ell=6.0)
+    S2, Nc2 = nc.simulated_cov(net, 0.05, loci=100, seed=1, ell=6.0,
+                               procs=2)
+    assert Nc1 == pytest.approx(Nc2)
+    assert S2.shape == S1.shape and np.all(np.linalg.eigvalsh(S2) > 0)
+    d1, d2 = np.sqrt(np.diag(S1)), np.sqrt(np.diag(S2))
+    assert np.corrcoef(d1, d2)[0, 1] > 0.5

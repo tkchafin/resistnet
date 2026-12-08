@@ -30,6 +30,43 @@ class parseArgs:
             help='Pre-formatted pickled network file'
         )
 
+        # Genetic distances from a VCF (with autoStreamTree), instead of -g
+        parser.add_argument(
+            '--vcf', type=str,
+            help=(
+                'VCF of the individuals, to compute the genetic distances '
+                'among sites with autoStreamTree (instead of -g; needs '
+                '--popmap)'
+            )
+        )
+        parser.add_argument(
+            '--popmap', type=str,
+            help=(
+                'With --vcf: tsv of individual and site (the site labels '
+                'of -c) on each line'
+            )
+        )
+        parser.add_argument(
+            '--gendist', type=str, default='LINFST',
+            choices=['LINFST', 'FST', 'JOST', 'HARMD', 'CHORD', 'PDIST'],
+            help=(
+                "With --vcf: genetic distance (autoStreamTree's -d/--dist): "
+                "LINFST = FST / (1 - FST), FST (Weir & Cockerham's theta), "
+                "JOST (Jost's D), HARMD (harmonic mean of Jost's D over "
+                "loci), CHORD (Cavalli-Sforza & Edwards), PDIST (mean "
+                "p-distance between individuals)"
+            )
+        )
+        parser.add_argument(
+            '--concat', type=str, default='none',
+            choices=['none', 'loc', 'all'],
+            help=(
+                "With --vcf: combine SNPs (autoStreamTree's -C/--concat): "
+                "none (each SNP a locus), loc (the SNPs of each CHROM joined "
+                "into one locus, e.g. RAD loci), or all"
+            )
+        )
+
         # General options
         parser.add_argument(
             '--seed', type=int,
@@ -152,7 +189,7 @@ class parseArgs:
                 "ResistanceGA), select the model's variables stepwise under "
                 'a likelihood with the noise structure of a river network '
                 '(pairs whose paths share reaches share their drift): '
-                'simulated (default: noise covariance simulated on the '
+                'simulated (noise covariance simulated on the '
                 'network; distance matrix only), locus (noise covariance '
                 'from per-locus terms: --locus_components or --vcf), reach '
                 '(MLPE + reach effect only), or mlpe (no selection: the TPE '
@@ -163,11 +200,11 @@ class parseArgs:
             '--select_thr', type=float, default=6.0,
             help=('AIC threshold per variable in the stepwise selection: a '
                   'variable must improve the AIC by this much to enter and '
-                  'cost this much to leave (default 6)')
+                  'cost this much to leave')
         )
         parser.add_argument(
             '--sim_loci', type=int, default=4000,
-            help='--likelihood simulated: loci simulated (default 4000)'
+            help='--likelihood simulated: loci simulated'
         )
         parser.add_argument(
             '--locus_components', type=str,
@@ -312,8 +349,12 @@ class parseArgs:
         self.models = {"all": ["resistance", "samc", "coalescent"],
                        "both": ["resistance", "samc"]}.get(
                            self.model, [self.model])
+        if self.vcf and self.inmat:
+            parser.error("--vcf and -g/--inmat can't both be used")
+        if self.vcf and not self.popmap:
+            parser.error("--vcf needs --popmap")
         if (self.likelihood == "locus" and not self.locus_components
-                and not getattr(self, "vcf", None)):
+                and not self.vcf):
             parser.error("--likelihood locus needs --locus_components (or "
                          "--vcf)")
         if self.select_thr < 0:

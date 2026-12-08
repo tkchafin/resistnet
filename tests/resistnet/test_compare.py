@@ -117,7 +117,8 @@ def test_run_all_models(tmp_path):
          "-g", os.path.join(DATA, "nmt.popGenDistMat.txt"),
          "--vars", "dor_pc_pva", "--model", "all", "-i", "3", "-r", "1",
          "-S", "2", "-t", "1", "--seed", "1", "--coal_prefit",
-         "--coal_density_range", "100", "1000", "-o", out],
+         "--coal_density_range", "100", "1000",
+         "--likelihood", "mlpe", "-o", out],
         capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-2000:]
     for model in ("resistance", "samc", "coalescent"):
@@ -152,7 +153,8 @@ def test_run_both_models_layout(tmp_path):
          "-c", os.path.join(DATA, "nmt.pointCoords.txt"),
          "-g", os.path.join(DATA, "nmt.popGenDistMat.txt"),
          "--vars", "dor_pc_pva", "--model", "both", "-i", "4", "-r", "2",
-         "-S", "2", "-t", "1", "--seed", "1", "-o", out],
+         "-S", "2", "-t", "1", "--seed", "1",
+         "--likelihood", "mlpe", "-o", out],
         capture_output=True, text=True)
     assert p.returncode == 0, p.stderr[-2000:]
     for model in ("resistance", "samc"):

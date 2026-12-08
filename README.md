@@ -77,14 +77,19 @@ This will show the currently available options:
 
 ```
 usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
-                       [--seed SEED] [--reachid_col REACHID_COL]
-                       [--length_col LENGTH_COL] [-t PROCS] [-o OUT]
-                       [-O {SHP,GPKG,GDB}] [--gridSearch]
+                       [--vcf VCF] [--popmap POPMAP]
+                       [--gendist {LINFST,FST,JOST,HARMD,CHORD,PDIST}]
+                       [--concat {none,loc,all}] [--seed SEED]
+                       [--reachid_col REACHID_COL] [--length_col LENGTH_COL]
+                       [-t PROCS] [-o OUT] [-O {SHP,GPKG,GDB}] [--gridSearch]
                        [--transFile TRANSFILE] [-v VARS] [-V VARFILE]
                        [-F NFAIL] [-i MAX_ITER] [-r REPS] [-P PWEIGHT]
                        [-S NSTART] [-C NCAND] [-G GAMMA]
                        [-f {aic,loglik,r2m,delta}] [--fixWeight] [--fixShape]
                        [--max_shape MAX_SHAPE] [--min_weight MIN_WEIGHT]
+                       [--likelihood {simulated,locus,reach,mlpe}]
+                       [--select_thr SELECT_THR] [--sim_loci SIM_LOCI]
+                       [--locus_components LOCUS_COMPONENTS]
                        [--model {resistance,samc,coalescent,all,both}]
                        [--samc] [--sizes SIZES] [--ne NE]
                        [--infer_origin INFER_ORIGIN] [--max_resist MAX_RESIST]
@@ -109,6 +114,23 @@ options:
                         None)
   -n, --network NETWORK
                         Pre-formatted pickled network file (default: None)
+  --vcf VCF             VCF of the individuals, to compute the genetic
+                        distances among sites with autoStreamTree (instead of
+                        -g; needs --popmap) (default: None)
+  --popmap POPMAP       With --vcf: tsv of individual and site (the site
+                        labels of -c) on each line (default: None)
+  --gendist {LINFST,FST,JOST,HARMD,CHORD,PDIST}
+                        With --vcf: genetic distance (autoStreamTree's
+                        -d/--dist): LINFST = FST / (1 - FST), FST (Weir &
+                        Cockerham's theta), JOST (Jost's D), HARMD (harmonic
+                        mean of Jost's D over loci), CHORD (Cavalli-Sforza &
+                        Edwards), PDIST (mean p-distance between individuals)
+                        (default: LINFST)
+  --concat {none,loc,all}
+                        With --vcf: combine SNPs (autoStreamTree's
+                        -C/--concat): none (each SNP a locus), loc (the SNPs
+                        of each CHROM joined into one locus, e.g. RAD loci),
+                        or all (default: none)
   --seed SEED           Random number seed (default: None)
   --reachid_col REACHID_COL
                         Reach ID in geodatabase (default: HYRIV_ID)
@@ -156,6 +178,26 @@ options:
                         log-uniformly) (default: 15)
   --min_weight MIN_WEIGHT
                         Minimum weight parameter (default: 0.0)
+  --likelihood {simulated,locus,reach,mlpe}
+                        Resistance model: after the TPE search (scored by
+                        MLPE, as ResistanceGA), select the model's variables
+                        stepwise under a likelihood with the noise structure
+                        of a river network (pairs whose paths share reaches
+                        share their drift): simulated (noise covariance
+                        simulated on the network; distance matrix only), locus
+                        (noise covariance from per-locus terms:
+                        --locus_components or --vcf), reach (MLPE + reach
+                        effect only), or mlpe (no selection: the TPE search's
+                        models only, as ResistanceGA) (default: simulated)
+  --select_thr SELECT_THR
+                        AIC threshold per variable in the stepwise selection:
+                        a variable must improve the AIC by this much to enter
+                        and cost this much to leave (default: 6.0)
+  --sim_loci SIM_LOCI   --likelihood simulated: loci simulated (default: 4000)
+  --locus_components LOCUS_COMPONENTS
+                        --likelihood locus: autoStreamTree's per-locus FST
+                        terms (<out>.locusComponents.npz from autoStreamTree
+                        --locus_components) (default: None)
   --model {resistance,samc,coalescent,all,both}
                         Model to fit: resistance (sums of reach resistances
                         along the paths between sites; default), samc (spatial
@@ -260,6 +302,8 @@ CCOT    0.0059491931752027214   0.0     0.021867693862724382    0.12906225198460
 ```
 
 There are a number of packages available to generate this pairwise distance matrix; the example's was produced with [`autoStreamTree`](https://github.com/tkchafin/autostreamtree) (`-d LINFST -C loc`, Weir & Cockerham's F<sub>ST</sub> with the SNPs of each locus joined).
+
+Alternatively, `ResistNet` can compute the matrix itself from a VCF of the individuals, with `autoStreamTree`'s genetic distances (the same as its `--run GENDIST` with a population map): give `--vcf` and `--popmap` (a tab-delimited file with an individual and its site on each line, using the site labels of `-c`) instead of `-g`. `--gendist` chooses the distance (`autoStreamTree`'s `-d`, default LINFST) and `--concat` how SNPs are combined (`autoStreamTree`'s `-C`: `none`, each SNP a locus; `loc`, the SNPs of each VCF CHROM joined into one locus, e.g. RAD loci; or `all`). Individuals of other sites, or missing from the VCF, are left out, and every site needs individuals in the VCF. The matrix is written to `DIR/NAME/NAME.popGenDistMat.txt` (for `-o DIR/NAME`), so later runs can use it with `-g`. The example's matrix is the same as `--vcf ... --popmap ... --concat loc` with the study's SNPs (not bundled).
 
 #### Geodatabase
 
@@ -469,8 +513,8 @@ y = b0 + b1 x + e, Var(e) = s<sup>2</sup> (S + tau ZZ' + eta A D A')
 
 with x the model's resistance distance (centred and scaled), ZZ' MLPE's site effect, A D A' a reach effect (A: the reaches on each pair's path; D: each reach's resistance under the model relative to the mean, so a reach adds drift in proportion to its resistance), and S the sampling covariance of the genetic distances. With S = I and eta = 0 it is MLPE. `--likelihood` chooses S:
 
-* `simulated` (default): S simulated on the network itself, with an exact structured coalescent on demes about 2 km apart along every reach (distance alone; 10 lineages per site, `--sim_loci` loci, default 4000), its density set so that the median expected linearised F<sub>ST</sub> equals the data's median (`resistnet.noise_cov`). The structure of S is set mostly by the network and the sampling, not by the exact surface, so the distance matrix is all that is needed. This takes about 20 s per 1000 loci at 34 sites.
-* `locus`: S from the data's own loci: each locus's Weir & Cockerham F<sub>ST</sub> numerator and denominator per pair, jackknifed over loci (or over blocks of linked SNPs) with Ledoit-Wolf shrinkage. These come from `autoStreamTree` (>= 1.2.0) with `--locus_components` (`<out>.locusComponents.npz`), given here with `--locus_components`.
+* `simulated` (default): S simulated on the network itself, with an exact structured coalescent on demes about 2 km apart along every reach (distance alone; 10 lineages per site, `--sim_loci` loci, default 4000), its density set so that the median expected linearised F<sub>ST</sub> equals the data's median (`resistnet.noise_cov`). The structure of S is set mostly by the network and the sampling, not by the exact surface, so the distance matrix is all that is needed. The loci are split among the `-t` processes; at 34 sites on a 450 km network, 4000 loci take about 7 minutes on one. Time grows with the river's length, so on networks over about 600 km the demes are spaced further apart (at most 300 demes).
+* `locus`: S from the data's own loci: each locus's Weir & Cockerham F<sub>ST</sub> numerator and denominator per pair, jackknifed over loci (or over blocks of linked SNPs) with Ledoit-Wolf shrinkage. These come from `autoStreamTree` (>= 1.2.0) with `--locus_components` (`<out>.locusComponents.npz`), given here with `--locus_components`, or, with `--vcf`, are computed here the same way (`--concat none`: each SNP a locus, jackknifed in blocks of its VCF CHROM; `--concat loc`: each CHROM one locus).
 * `reach`: S = I (MLPE plus the reach effect only).
 * `mlpe`: no selection; only the TPE search's models (ResistanceGA's procedure).
 

@@ -10,6 +10,7 @@ from resistnet.coalescent_network import ResistanceNetworkCoalescent
 from resistnet.model_optimisation import ModelRunnerTPE
 from resistnet.compare import write_comparison
 from resistnet.report import build_report
+from resistnet.utils import vcf_distances
 
 
 def main():
@@ -27,6 +28,18 @@ def main():
     # Each model's outputs go to {out}/{model}/{name}.*, where name is the
     # last part of --out
     name = os.path.basename(os.path.normpath(params.out))
+
+    # Genetic distances from a VCF, with autoStreamTree
+    if params.vcf:
+        os.makedirs(params.out, exist_ok=True)
+        print(f"Computing genetic distances ({params.gendist}) among the "
+              f"sites from {params.vcf} with autoStreamTree")
+        params.inmat = vcf_distances(
+            params.vcf, params.popmap, params.coords,
+            os.path.join(params.out, name), dist=params.gendist,
+            concat=params.concat)
+        print(f"Genetic distances written to {params.inmat}\n")
+
     runs = {}
     for model in params.models:
         prefix = os.path.join(params.out, model, name)
@@ -107,7 +120,8 @@ def main():
             run_selection(network, prefix, likelihood=params.likelihood,
                           thr=params.select_thr, sim_loci=params.sim_loci,
                           components=locus_components(params),
-                          seed=params.seed, verbose=True)
+                          seed=params.seed, procs=params.procs,
+                          verbose=True)
         runs[model] = (network, runner, prefix)
 
     # Step 3: With both models, rank their models together
@@ -121,12 +135,18 @@ def main():
 
 
 def locus_components(params):
-    """Per-locus FST terms for --likelihood locus (autoStreamTree's
-    --locus_components output), or None"""
+    """Per-locus FST terms for --likelihood locus: autoStreamTree's
+    --locus_components output, or computed from --vcf (with the same
+    --concat); None for the other likelihoods"""
     if params.likelihood != "locus":
         return None
-    from resistnet.noise_cov import read_components
-    return read_components(params.locus_components)
+    from resistnet.noise_cov import read_components, vcf_components
+    if params.locus_components:
+        return read_components(params.locus_components)
+    print(f"Computing per-locus FST terms from {params.vcf} with "
+          "autoStreamTree")
+    return vcf_components(params.vcf, params.popmap, params.coords,
+                          concat=params.concat)
 
 
 def build_network(params, model, prefix):
