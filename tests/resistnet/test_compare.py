@@ -103,6 +103,44 @@ def test_write_comparison(runs, tmp_path):
                                + imp["RVI_samc"])
 
 
+def test_run_all_models(tmp_path):
+    # runResistnet.py --model all: the three models, each in its own
+    # subdirectory, ranked together; the coalescent's references keep the
+    # parameter count they were written with (here with --coal_prefit: one
+    # more, the density)
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "scripts",
+                          "runResistnet.py")
+    out = str(tmp_path / "all" / "nmt")
+    p = subprocess.run(
+        [sys.executable, script, "-n", os.path.join(DATA, "nmt.network"),
+         "-c", os.path.join(DATA, "nmt.pointCoords.txt"),
+         "-g", os.path.join(DATA, "nmt.popGenDistMat.txt"),
+         "--vars", "dor_pc_pva", "--model", "all", "-i", "3", "-r", "1",
+         "-S", "2", "-t", "1", "--seed", "1", "--coal_prefit",
+         "--coal_density_range", "100", "1000", "-o", out],
+        capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-2000:]
+    for model in ("resistance", "samc", "coalescent"):
+        assert os.path.exists(
+            os.path.join(out, model, "nmt.HallOfFame.tsv"))
+    ranking = pd.read_csv(os.path.join(out, "nmt.modelComparison.tsv"),
+                          sep="\t")
+    assert {"resistance", "samc", "coalescent"} <= set(ranking["family"])
+    summary = pd.read_csv(os.path.join(out, "nmt.familySummary.tsv"),
+                          sep="\t")
+    assert "coalescent" in set(summary["family"])
+    null = pd.read_csv(os.path.join(out, "coalescent", "nmt.Null-Model.tsv"),
+                       sep="\t", index_col=0, keep_default_na=False,
+                       na_values=[""])
+    flow = ranking[ranking["model"].str.startswith("coalescent flow alone")]
+    assert len(flow) == 1
+    assert int(flow["k"].iloc[0]) == round(
+        (null.loc["coal_flow", "aic"] + 2 * null.loc["coal_flow", "loglik"])
+        / 2)
+    assert int(flow["k"].iloc[0]) == 6   # MLPE's 4, the rate, the density
+    assert os.path.exists(os.path.join(out, "nmt.report.html"))
+
+
 def test_run_both_models_layout(tmp_path):
     # runResistnet.py --model both writes each model's outputs to its own
     # subdirectory, and the comparison above them
@@ -126,7 +164,7 @@ def test_run_both_models_layout(tmp_path):
         assert os.path.exists(os.path.join(out, f"nmt.{ext}.tsv"))
 
     # The pairwise tables: genetic distances as in the input, and model
-    # distances as in the written matrices (SAMC: the larger of the two
+    # distances as in the written matrices (SAMC: the mean of the two
     # directions, by default)
     gen = pd.read_csv(os.path.join(DATA, "nmt.popGenDistMat.txt"),
                       sep="\t", index_col=0)
@@ -142,7 +180,7 @@ def test_run_both_models_layout(tmp_path):
         M = pd.read_csv(f"{prefix}.Model-Best.{kind}.tsv", sep="\t",
                         index_col=0)
         M.columns = M.columns.astype(str)
-        combine = max if model == "samc" else (lambda x, y: (x + y) / 2)
+        combine = (lambda x, y: (x + y) / 2)  # SAMC: the mean, its default
         np.testing.assert_allclose(
             pw["best_model_distance"],
             [combine(M.loc[a, b], M.loc[b, a])

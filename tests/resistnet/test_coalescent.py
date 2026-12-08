@@ -237,6 +237,105 @@ def test_coalescent_network_spacing_and_direction(tmp_path):
     assert "absorption" not in spec
 
 
+def test_coalescent_variables_not_directional(tmp_path):
+    # Only the flow term is directional in the coalescent model: the search
+    # never makes a variable directional, and a directional one is refused
+    from hyperopt.pyll.stochastic import sample
+    from resistnet.model_optimisation import ModelRunnerTPE
+    net = _coal_net(tmp_path, 5.0)
+    with pytest.raises(ValueError, match="directional"):
+        net.evaluate([1, 1.0, 0, 1, 1, 50.0, 0.0])
+    runner = ModelRunnerTPE(net, seed=1, verbose=False)
+    runner.set_tpe_parameters(max_shape=10)
+    runner.initialize_space()
+    rng = np.random.default_rng(1)
+    draws = [sample(runner.space, rng=rng) for _ in range(100)]
+    assert {d["dor_pc_pva_asym"] for d in draws} == {0}
+
+
+def test_prefit_density(tmp_path):
+    # The density pre-fit (a hyperparameter, fitted before the search):
+    # flow alone profiled over a log grid, the best density kept on the
+    # network and its lattice, its profile written, and the density then
+    # counted as one parameter in the coalescent models' k
+    net = _coal_net(tmp_path, 5.0)
+    ind = [1, 1.0, 7, 1.0, 0, 50.0, -0.02]
+    k0 = net.surface_parameters(ind)
+    null0 = None
+    best = net.prefit_density(30.0, 3000.0, oname=str(tmp_path / "p"),
+                              verbose=False)
+    prof = pd.read_csv(tmp_path / "p.densityProfile.tsv", sep="\t")
+    assert 30.0 <= best <= 3000.0
+    assert net.density == best and net._lattice.density == best
+    assert prof.loc[prof.flow_aic.idxmin(), "density"] == best
+    assert prof.loc[prof.best, "density"].tolist() == [best]
+    assert {30.0, 3000.0} <= set(prof.density)
+    # the profile's AIC are the coalescent reference models' (before the
+    # pre-fit's parameter is added)
+    net.density_k = 0
+    null0 = net.evaluate_null_model()
+    row = prof.loc[prof.best].iloc[0]
+    assert null0.loc["coal_flow", "aic"] == pytest.approx(row.flow_aic)
+    assert null0.loc["coal_distance", "aic"] == pytest.approx(
+        row.distance_aic)
+    net.density_k = 1
+    null1 = net.evaluate_null_model()
+    assert net.surface_parameters(ind) == k0 + 1
+    for name in ("coal_distance", "coal_flow"):
+        assert null1.loc[name, "aic"] == pytest.approx(
+            null0.loc[name, "aic"] + 2)
+    for name in ("distance_only", "null"):
+        assert null1.loc[name, "aic"] == pytest.approx(
+            null0.loc[name, "aic"])
+    with pytest.raises(ValueError):
+        net.prefit_density(100.0, 10.0)
+
+
+def test_run_coalescent_prefit(tmp_path):
+    # runResistnet.py --coal_prefit: the profile is written, the search
+    # uses the pre-fitted density (modelSpec.json), and its workers count
+    # it in k (the Hall of Fame's AIC: MLPE's parameters, the flow rate and
+    # the density, as the coal_flow reference model's)
+    import json
+    import subprocess
+    import sys
+    import resistnet
+    data = os.path.join(os.path.dirname(resistnet.__file__), "data")
+    script = os.path.join(os.path.dirname(__file__), "..", "..", "scripts",
+                          "runResistnet.py")
+    out = str(tmp_path / "run" / "nmt")
+    p = subprocess.run(
+        [sys.executable, script, "-n", os.path.join(data, "nmt.network"),
+         "-c", os.path.join(data, "nmt.pointCoords.txt"),
+         "-g", os.path.join(data, "nmt.popGenDistMat.txt"),
+         "--vars", "dor_pc_pva", "--model", "coalescent", "-i", "3", "-r",
+         "1", "-S", "2", "-t", "1", "--seed", "1", "--coal_prefit",
+         "--coal_density_range", "100", "1000", "-o", out],
+        capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr[-2000:]
+    prefix = os.path.join(out, "coalescent", "nmt")
+    prof = pd.read_csv(f"{prefix}.densityProfile.tsv", sep="\t")
+    best = float(prof.loc[prof.best, "density"].iloc[0])
+    assert "at the limit" in p.stdout  # flow alone improves up to 1000
+    spec = json.load(open(f"{prefix}.modelSpec.json"))
+    assert [m["density"] for m in spec["models"]] == pytest.approx(
+        [best] * len(spec["models"]))
+    null = pd.read_csv(f"{prefix}.Null-Model.tsv", sep="\t", index_col=0)
+    hof = pd.read_csv(f"{prefix}.HallOfFame.tsv", sep="\t", na_values="-")
+    k_null = (null.aic + 2 * null.loglik) / 2
+    k_hof = (hof.aic + 2 * hof.loglik) / 2
+    # coal_flow: MLPE's parameters, the flow rate and the density
+    assert k_null["coal_flow"] == pytest.approx(k_null["distance_only"] + 2)
+    net = _coal_net(tmp_path, 5.0)
+    for _, row in hof.iterrows():
+        if row.dor_pc_pva == 1:
+            continue
+        ind = [0, 1.0, 0, 1.0, 0, float(row.max_resistance),
+               float(row.flow)]
+        assert k_hof[_] == pytest.approx(
+            k_null["distance_only"] + net.surface_parameters(ind) + 1)
+
+
 def test_run_coalescent_model(tmp_path):
     # runResistnet.py --model coalescent: its outputs, and the coalescent
     # reference models (distance alone, flow alone)

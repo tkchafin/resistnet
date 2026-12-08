@@ -89,7 +89,7 @@ class parseArgs:
             help=(
                 'Output directory and prefix: -o DIR/NAME writes each '
                 "model's outputs to DIR/NAME/{model}/NAME.* (and, with "
-                '--model both, the comparison to DIR/NAME/NAME.*)'
+                '--model all or both, the comparison to DIR/NAME/NAME.*)'
             )
         )
         parser.add_argument(
@@ -121,14 +121,15 @@ class parseArgs:
             )
         )
         parser.add_argument(
-            '-F', '--nfail', type=int, default=200, required=False,
+            '-F', '--nfail', type=int, default=None, required=False,
             help=(
                 'Number of iterations without improvement to stop (counted '
-                'after the --nstart random start-up iterations)'
+                'after the --nstart random start-up iterations). Default: '
+                'off (run all --max_iter iterations)'
             )
         )
         parser.add_argument(
-            '-i', '--max_iter', type=int, default=500, required=False,
+            '-i', '--max_iter', type=int, default=2000, required=False,
             help='Maximum number of iterations (one model per chain each)'
         )
         parser.add_argument(
@@ -181,7 +182,7 @@ class parseArgs:
         # Model and SAMC model options
         parser.add_argument(
             '--model', type=str,
-            choices=['resistance', 'samc', 'coalescent', 'both'],
+            choices=['resistance', 'samc', 'coalescent', 'all', 'both'],
             default=None,
             help=(
                 'Model to fit: resistance (sums of reach resistances along '
@@ -189,7 +190,8 @@ class parseArgs:
                 'Markov chain: conditional first passage times among sites, '
                 'allowing directional effects), coalescent (Lundgren & '
                 "Ralph's mean coalescence times among sites, allowing "
-                'directional effects), or both '
+                'directional effects), all (the three, fitted '
+                'separately, then ranked together by AIC), or both '
                 '(resistance and samc, fitted separately, then ranked '
                 'together)'
             )
@@ -228,14 +230,16 @@ class parseArgs:
         parser.add_argument(
             '--fixAsym', action='store_true',
             help=('SAMC: do not consider directional effects of variables '
-                  '(always the case on the lattice, where only the flow '
-                  'term is directional; kept for compatibility)')
+                  '(the flow term can still be directional; see --fixFlow)')
         )
         parser.add_argument(
-            '--max_flow', type=float, default=0.1,
+            '--max_flow', type=float, default=None,
             help=(
-                'SAMC: upper limit for the rate of the flow (upstream vs '
-                'downstream) term, per km'
+                'SAMC and coalescent: upper limit for the rate of the flow '
+                '(upstream vs downstream) term, per km; also scales SAMC '
+                'directional strengths. Default: 15 / the network\'s span '
+                '(km from the outlet to the furthest node), so that '
+                '2 x rate x span <= 30'
             )
         )
         parser.add_argument(
@@ -250,7 +254,7 @@ class parseArgs:
         )
         parser.add_argument(
             '--samc_pairs', type=str, choices=['max', 'mean'],
-            default='max',
+            default='mean',
             help=('SAMC: how the passage times of the two directions '
                   'between two sites are combined')
         )
@@ -265,9 +269,24 @@ class parseArgs:
                   'the coalescence rates relative to the movement rates')
         )
         parser.add_argument(
-            '--cell_km', type=float, default=1.0,
+            '--coal_prefit', action='store_true',
+            help=('Coalescent model: pre-fit the density before the search '
+                  '(flow alone profiled over --coal_density_range; the '
+                  'best is kept fixed in the search and counted as one '
+                  'parameter); replaces --coal_density')
+        )
+        parser.add_argument(
+            '--coal_density_range', type=float, nargs=2,
+            default=[10.0, 1e6], metavar=('LO', 'HI'),
+            help='Coalescent model: density range of the pre-fit (per km)'
+        )
+        parser.add_argument(
+            '--cell_km', type=float, default=None,
             help=('SAMC: distance between neighbouring states of the '
-                  "lattice the walker moves on (km; samc's cell size)")
+                  "lattice the walker moves on (km; samc's cell size). "
+                  "Default: the network's shortest reach (its native "
+                  'resolution), raised if needed to keep the lattice '
+                  'within 20000 states')
         )
 
         # Multi-model inference options
@@ -293,8 +312,9 @@ class parseArgs:
             self.model = "samc" if self.samc else "resistance"
         elif self.samc and self.model != "samc":
             parser.error(f"--samc conflicts with --model {self.model}")
-        self.models = (["resistance", "samc"] if self.model == "both"
-                       else [self.model])
+        self.models = {"all": ["resistance", "samc", "coalescent"],
+                       "both": ["resistance", "samc"]}.get(
+                           self.model, [self.model])
         if self.vcf and self.inmat:
             parser.error("--vcf and -g/--inmat can't both be used")
         if self.vcf and not self.popmap:
@@ -304,9 +324,9 @@ class parseArgs:
         if self.fix_resist is not None and self.fix_resist < 1:
             parser.error("--fix_resist must be at least 1")
         # The smallest flow rate searched (samc_network.MIN_FLOW)
-        if self.max_flow <= 0.001:
+        if self.max_flow is not None and self.max_flow <= 0.001:
             parser.error("--max_flow must be greater than 0.001")
-        if self.cell_km <= 0:
+        if self.cell_km is not None and self.cell_km <= 0:
             parser.error("--cell_km must be positive")
 
         # 'delta' refers to the MLPE output column delta_aic_null

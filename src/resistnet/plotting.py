@@ -7,9 +7,9 @@ palette.
 # One colour per model family (a validated categorical pair), and neutral
 # grey for reference models
 COLOURS = {"resistance": "#2a78d6", "samc": "#eb6834",
-           "reference": "#8a8986"}
+           "coalescent": "#2f8f5b", "reference": "#8a8986"}
 FAMILY_NAMES = {"resistance": "Standard (resistance)", "samc": "SAMC",
-                "reference": "Reference model"}
+                "coalescent": "Coalescent", "reference": "Reference model"}
 
 # Ink, grid and axis
 TEXT = "#0b0b0b"

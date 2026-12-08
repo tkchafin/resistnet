@@ -86,13 +86,15 @@ usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [-S NSTART] [-C NCAND] [-G GAMMA]
                        [-f {aic,loglik,r2m,delta}] [--fixWeight] [--fixShape]
                        [--max_shape MAX_SHAPE] [--min_weight MIN_WEIGHT]
-                       [--model {resistance,samc,coalescent,both}] [--samc]
-                       [--sizes SIZES] [--ne NE] [--infer_origin INFER_ORIGIN]
-                       [--max_resist MAX_RESIST] [--fix_resist FIX_RESIST]
-                       [--fixAsym] [--max_flow MAX_FLOW] [--fixFlow]
+                       [--model {resistance,samc,coalescent,all,both}]
+                       [--samc] [--sizes SIZES] [--ne NE]
+                       [--infer_origin INFER_ORIGIN] [--max_resist MAX_RESIST]
+                       [--fix_resist FIX_RESIST] [--fixAsym]
+                       [--max_flow MAX_FLOW] [--fixFlow]
                        [--samc_absorption {none,sites}]
                        [--samc_pairs {max,mean}] [--coal_cell_km COAL_CELL_KM]
-                       [--coal_density COAL_DENSITY] [--cell_km CELL_KM]
+                       [--coal_density COAL_DENSITY] [--coal_prefit]
+                       [--coal_density_range LO HI] [--cell_km CELL_KM]
                        [-a AWSUM] [--use_full] [--report_all]
 
 Optimise resistance networks using Tree-structured Parzen Estimators (TPE)
@@ -133,8 +135,8 @@ options:
   -t, --procs PROCS     Number of parallel processors (default: 1)
   -o, --out OUT         Output directory and prefix: -o DIR/NAME writes each
                         model's outputs to DIR/NAME/{model}/NAME.* (and, with
-                        --model both, the comparison to DIR/NAME/NAME.*)
-                        (default: output)
+                        --model all or both, the comparison to
+                        DIR/NAME/NAME.*) (default: output)
   -O, --output_driver {SHP,GPKG,GDB}
                         Output driver for annotated geodataframe (default:
                         GPKG)
@@ -149,10 +151,11 @@ options:
                         <Optional aggregator function> (default: None)
   -F, --nfail NFAIL     Number of iterations without improvement to stop
                         (counted after the --nstart random start-up
-                        iterations) (default: 200)
+                        iterations). Default: off (run all --max_iter
+                        iterations) (default: None)
   -i, --max_iter MAX_ITER
                         Maximum number of iterations (one model per chain
-                        each) (default: 500)
+                        each) (default: 2000)
   -r, --reps REPS       Number of independent TPE chains (default: 10)
   -P, --pweight PWEIGHT
                         TPE prior weight (default: 0.7)
@@ -171,15 +174,16 @@ options:
                         log-uniformly) (default: 15)
   --min_weight MIN_WEIGHT
                         Minimum weight parameter (default: 0.0)
-  --model {resistance,samc,coalescent,both}
+  --model {resistance,samc,coalescent,all,both}
                         Model to fit: resistance (sums of reach resistances
                         along the paths between sites; default), samc (spatial
                         absorbing Markov chain: conditional first passage
                         times among sites, allowing directional effects),
                         coalescent (Lundgren & Ralph's mean coalescence times
-                        among sites, allowing directional effects), or both
-                        (resistance and samc, fitted separately, then ranked
-                        together) (default: None)
+                        among sites, allowing directional effects), all (the
+                        three, fitted separately, then ranked together by
+                        AIC), or both (resistance and samc, fitted separately,
+                        then ranked together) (default: None)
   --samc                Same as --model samc (default: False)
   --sizes SIZES         SAMC: tsv with columns sample, size (effective
                         population sizes; absorption at each site is 1/(2 *
@@ -197,11 +201,13 @@ options:
                         Fix the maximum resistance instead of optimising it
                         (default: None)
   --fixAsym             SAMC: do not consider directional effects of variables
-                        (always the case on the lattice, where only the flow
-                        term is directional; kept for compatibility) (default:
-                        False)
-  --max_flow MAX_FLOW   SAMC: upper limit for the rate of the flow (upstream
-                        vs downstream) term, per km (default: 0.1)
+                        (the flow term can still be directional; see
+                        --fixFlow) (default: False)
+  --max_flow MAX_FLOW   SAMC and coalescent: upper limit for the rate of the
+                        flow (upstream vs downstream) term, per km; also
+                        scales SAMC directional strengths. Default: 15 / the
+                        network's span (km from the outlet to the furthest
+                        node), so that 2 x rate x span <= 30 (default: None)
   --fixFlow             SAMC: leave out the flow (upstream vs downstream) term
                         (default: False)
   --samc_absorption {none,sites}
@@ -210,7 +216,7 @@ options:
                         (default: none)
   --samc_pairs {max,mean}
                         SAMC: how the passage times of the two directions
-                        between two sites are combined (default: max)
+                        between two sites are combined (default: mean)
   --coal_cell_km COAL_CELL_KM
                         Coalescent model: distance between neighbouring points
                         of its lattice (km) (default: 5.0)
@@ -218,9 +224,19 @@ options:
                         Coalescent model: population per km of river, setting
                         the coalescence rates relative to the movement rates
                         (default: 1000.0)
+  --coal_prefit         Coalescent model: pre-fit the density before the
+                        search (flow alone profiled over --coal_density_range;
+                        the best is kept fixed in the search and counted as
+                        one parameter); replaces --coal_density (default:
+                        False)
+  --coal_density_range LO HI
+                        Coalescent model: density range of the pre-fit (per
+                        km) (default: [10.0, 1000000.0])
   --cell_km CELL_KM     SAMC: distance between neighbouring states of the
-                        lattice the walker moves on (km; samc's cell size)
-                        (default: 1.0)
+                        lattice the walker moves on (km; samc's cell size).
+                        Default: the network's shortest reach (its native
+                        resolution), raised if needed to keep the lattice
+                        within 20000 states (default: None)
   -a, --awsum AWSUM     Cumulative Akaike weight threshold (default: 1.0)
   --use_full            Use full rather than natural model averaging (default:
                         False)
@@ -301,7 +317,7 @@ Iteration 4, Current Best: -378.79724054203325
 ...
 ...
 ```
-The optimisation stops after `-i,--max_iter` iterations, or earlier if the best result has not improved for `-F,--nfail` consecutive iterations (not counting the `-S,--nstart` random start-up iterations, which explore the space before the search proper). The best model found by each chain is then reported:
+The optimisation stops after `-i,--max_iter` iterations (default 2000), or earlier if `-F,--nfail` is given and the best result has not improved for that many consecutive iterations (not counting the `-S,--nstart` random start-up iterations, which explore the space before the search proper). The best model found by each chain is then reported:
 ```
 ...
 ...
@@ -414,10 +430,11 @@ These are also plotted for simple visualisation on the input spatial network, in
 ```
   -F, --nfail NFAIL     Number of iterations without improvement to stop
                         (counted after the --nstart random start-up
-                        iterations) (default: 200)
+                        iterations). Default: off (run all --max_iter
+                        iterations) (default: None)
   -i, --max_iter MAX_ITER
                         Maximum number of iterations (one model per chain
-                        each) (default: 500)
+                        each) (default: 2000)
   -r, --reps REPS       Number of independent TPE chains (default: 10)
   -P, --pweight PWEIGHT
                         TPE prior weight (default: 0.7)
@@ -466,30 +483,33 @@ In earlier versions of `ResistNet`, each reach cost its composite value (rescale
 
 Effective resistance (circuit theory) is symmetric: moving from A to B costs the same as moving from B to A. With `--model samc` (or `--samc`), `ResistNet` instead models movement as a spatial absorbing Markov chain (SAMC; [Fletcher et al. 2019](https://doi.org/10.1111/ele.13333)), as in the [samc](https://cran.r-project.org/package=samc) R package ([Marx et al. 2020](https://doi.org/10.1111/ecog.04891)), translated from raster cells to the river network:
 
-* samc's states are raster cells of equal size. Here they are the points of a lattice of the river: the nodes of the network (where reaches meet, and the sites, which are snapped to nodes) and points splitting each reach into pieces of about `--cell_km` (default 1 km), so that every step covers about the same distance. The network includes the reach downstream of the outlet (found using the `--infer_origin` attribute, `NEXT_DOWN` by default) and one reach beyond each terminal sample site.
+* samc's states are raster cells of equal size. Here they are the points of a lattice of the river: the nodes of the network (where reaches meet, and the sites, which are snapped to nodes) and points splitting each reach into pieces of about `--cell_km`, so that every step covers about the same distance. The default cell is the network's shortest reach, which is its native resolution: HydroRIVERS reaches are built on a 15 arc-second grid, and the shortest reach is one pixel (0.36-0.37 km on the example rivers). A reach shorter than the cell would become one short link that the walk over-weights, so passage times converge from about that cell down (within about 1 AIC of much finer cells for distance, flow and symmetric variables); the cell is raised only if the lattice would have more than 20000 states. The network includes the reach downstream of the outlet (found using the `--infer_origin` attribute, `NEXT_DOWN` by default) and one reach beyond each terminal sample site.
 * Each reach's resistance per km is the standard model's (ResistanceGA's surface: 1 + (K - 1) x the weighted mean of the transformed variables, K optimised from 1 to `--max_resist`, default 1000 as for the standard model, or fixed with `--fix_resist`; see [The standard model](#standard)). Points inside a reach take its resistance; a node takes the length-weighted mean over the half-pieces of river around it, as a raster cell over a confluence would.
 * As in samc, a walker moves between neighbouring points with conductance 1 / (mean resistance of the two points x the distance between them), normalised over its neighbours and scaled by 1 - absorption. Reaches meeting at a node are all neighbours through it.
 * By default nothing absorbs the walker (`--samc_absorption none`), so the passage times are hitting times. With `--samc_absorption sites`, a walker at a site is absorbed with probability 1/(2 Ne) per step, the probability that two lineages coalesce; effective population sizes can be provided per sample with `--sizes` (a tsv with columns `sample` and `size`), otherwise all sites have Ne = `--ne` (default 100).
-* A *flow* term can make moving upstream harder or easier: each move's weight is multiplied by exp(-rate x km moved upstream). A positive rate makes the walker's upstream moves harder, a negative rate easier. samc's transition functions can depend on the order of the two cells, so this is a samc model with position along the river as the variable. The rate is per km and is not rescaled to the network, so it means the same in any watershed. Whether the flow term is included, its direction and its rate (from 0.001 to `--max_flow` per km, default 0.1) are optimised, unless `--fixFlow` is used (no flow term). A model can consist of the flow term alone. Variables cannot be directional (on the lattice, a reach's points share its values; `--fixAsym` is kept for compatibility).
-* The distance from site i to site j is the conditional first passage time (CFPT): the expected number of steps to reach j, given that it is reached before absorption elsewhere (as `samc::cond_passage` in R). The two directions between a pair of sites are combined (`--samc_pairs`: their maximum, the default, or their mean) and fitted to the genetic distances with MLPE.
+* A *flow* term can make moving upstream harder or easier: each move's weight is multiplied by exp(-rate x km moved upstream). A positive rate makes the walker's upstream moves harder, a negative rate easier. samc's transition functions can depend on the order of the two cells, so this is a samc model with position along the river as the variable. The rate is per km and is not rescaled to the network, so it means the same in any watershed. Whether the flow term is included, its direction and its rate (from 0.001 to `--max_flow` per km; by default 15 / the network's span, the distance from the outlet to the furthest point, so that the total asymmetry 2 x rate x span is at most 30: fitted rates on three test rivers stayed within 17 on that scale, and the coalescent model's equations stay accurate up to about 30) are optimised, unless `--fixFlow` is used (no flow term). A model can consist of the flow term alone.
+* Variables can be *directional* (considered unless `--fixAsym` is used): instead of adding to the resistance, a directional variable makes moving towards its higher (transformed) values harder, and the reversed transformations make it easier (the Hall of Fame and model descriptions give the effective direction in the raw values). Its values change along the river from point to point, as they would across raster cells: each reach's value at its middle, each node's the length-weighted mean of the half-pieces of river around it, and linear in between. Each move's weight is multiplied by exp(-strength x span x (x<sub>to</sub> - x<sub>from</sub>)), with x the variable's transformed values (0-1), span the distance from the outlet to the furthest point (km) and strength = its weight x `--max_flow` (per km, as the flow rate). This is again samc's transition function of the order of the two cells; the flow term is the special case of a variable rising steadily from the outlet to the furthest point (strength = rate). Directional variables are not part of the resistance surface: the maximum resistance per km and the relative weights are the symmetric variables'.
+* The distance from site i to site j is the conditional first passage time (CFPT): the expected number of steps to reach j, given that it is reached before absorption elsewhere (as `samc::cond_passage` in R). The two directions between a pair of sites are combined (`--samc_pairs`: their mean, the default, or their maximum) and fitted to the genetic distances with MLPE. With no resistance, flow or absorption, the mean of the two passage times is exactly the network distance, so SAMC's distance model is isolation by distance; the maximum is distance times an effect of position (on a line, pairs near either end get up to 1.86 times their distance), which resistance surfaces and the flow term can then absorb.
 
-This translation is checked against samc itself: for a small river drawn on a raster, samc's transition matrix and passage times, built by samc from the raster, equal the lattice's (`tests/resistnet/test_lattice.py`).
+This translation is checked against samc itself: for a small river drawn on a raster, samc's transition matrix and passage times, built by samc from the raster, equal the lattice's, with a resistance surface and with a directional potential (samc's transition function exp(-(x<sub>to</sub> - x<sub>from</sub>)) of the potential of the two cells; `tests/resistnet/test_lattice.py`).
 
-**Reading the flow rate.** Genetic distances are symmetric, so a direction can only show through how distances vary along the river. We tested this with simulations of known gene flow (msprime stepping-stone models on the example network and the SMB Black River network, 400 SNPs, migration biased downstream or upstream by up to 0.05 per km, with and without a barrier). With the defaults (no absorption, maximum of the two directions), the fitted rate had the sign *opposite* to the bias of gene flow in 29 of 32 biased datasets, never the same sign, and found a direction in 5 of 24 datasets without bias: **the walker moves like a lineage traced back in time, so a negative rate means gene flow biased downstream.** The rate is attenuated (about a fifth to a tenth of the bias) and, with a barrier that the model does not represent, the direction was missed in half of the biased datasets. With absorption at the sites or the mean of the two directions (the formulation of earlier versions), the fitted direction did not follow the truth (directions were found in most datasets without bias). In simulations with less information (200 SNPs) the direction was mostly missed but never reversed. An AIC gain above 2 found a direction in about a fifth of the datasets without bias, where a likelihood-ratio test at that level would expect one in twenty, so pairwise MLPE overstates the evidence: a gain of 6 or more removed the false positives of the noisier simulations without losing a true one. Gradients along the river (e.g. temperature, which rises downstream) and changes in population density can mimic a direction: in the stepping-stone simulations, whose deme sizes did not follow the length of river, false directions reached gains of 25. Treat the flow term as suggestive, report it alone and with the chosen covariates, and represent known barriers in the model.
+**Reading the flow rate.** Genetic distances are symmetric, so a direction can only show through how distances vary along the river. We tested this with simulations of known gene flow (msprime stepping-stone models on the example network and the SMB Black River network, 400 SNPs, migration biased downstream or upstream by up to 0.05 per km, with and without a barrier). With no absorption and the maximum of the two directions (then the default), the fitted rate had the sign *opposite* to the bias of gene flow in 29 of 32 biased datasets, never the same sign, and found a direction in 5 of 24 datasets without bias: **the walker moves like a lineage traced back in time, so a negative rate means gene flow biased downstream.** The rate is attenuated (about a fifth to a tenth of the bias) and, with a barrier that the model does not represent, the direction was missed in half of the biased datasets. With absorption at the sites or the mean of the two directions (the formulation of earlier versions), the fitted direction did not follow the truth (directions were found in most datasets without bias). Later simulations changed the default to the mean. On the coalescent model's exact expectation and on an individual-based simulation (RangeShifter, Black River network) with gene flow biased downstream, the sign was right with the mean as with the maximum. On 20 unbiased replicates from the coalescent model (msprime on its lattice of a 168 km line, deme sizes following the length of river), the mean found a direction (AIC gain above 6) in 7, as often as the coalescent model's own flow term, and the maximum in 1; but the maximum's distance model fitted those data 231 AIC worse than distance, and on other simulations resistance surfaces and the flow term took up its position effect. On 10 unbiased replicates on the Black River network, the maximum found a downstream direction in 8 and the mean in 1; with gene flow biased downstream (0.01 per km), both had the right sign in all 10. On the line, where a uniform bias leaves little trace in the genetic distances, the mean claimed the reversed direction with a gain above 25 in 5 of 40 biased replicates, the maximum in none. In full searches on the Black River, the mean often chose a directional variable pointing the same way instead of the flow term. With either, the gain overstates the evidence (below). In simulations with less information (200 SNPs) the direction was mostly missed but never reversed. An AIC gain above 2 found a direction in about a fifth of the datasets without bias, where a likelihood-ratio test at that level would expect one in twenty, so pairwise MLPE overstates the evidence: a gain of 6 or more removed the false positives of the noisier simulations without losing a true one. Gradients along the river (e.g. temperature, which rises downstream) and changes in population density can mimic a direction: in the stepping-stone simulations, whose deme sizes did not follow the length of river, false directions reached gains of 25. Treat the flow term as suggestive, report it alone and with the chosen covariates, and represent known barriers in the model.
 
-The AIC counts the MLPE parameters, the transformation and shape of each selected variable, their relative weights, the maximum resistance per km, and the flow rate (if the model has a flow term). In addition to the outputs described above, SAMC runs produce:
+**Reading directional variables.** We tested them in the same way, with gene flow biased by stream gradient (`sgr_dk_rav`: migration into a reach with a higher gradient multiplied by exp(beta x the change in its 0-1 values), beta from -2 to +2) or along the river (0.03 per km either way), on the example network and the SMB Black River network (a finite-volume stepping-stone model of the river, 400 SNPs and 4 replicates, and the exact expectations of that model and of the stepping-stone model above), each searched over stream gradient, runoff and elevation, symmetric or directional, with the flow term. The walker again moves like a lineage: gene flow biased towards higher values shows as moving towards higher values harder. Without bias, a directional variable was in the best model in 1 of 8 replicates (none of 4 exact datasets). With bias, stream gradient was directional in the best model with the right effective direction in 6 of 32 replicates, the wrong one in 2 and a mix in 1; 5 of the 6 had the strongest bias towards lower gradient, and a bias towards higher gradient was never recovered (the 2 wrong were among those 16). Without noise, 5 of 16 biased datasets were right and none wrong. With gene flow biased along the river instead, a directional variable entered the best model in 5 of 16 replicates. Fitted alone and compared with distance alone, a directional variable gained up to 32 AIC without any bias, against nothing for the same variable as a symmetric (linear) surface: compare directional variables within models that include symmetric ones. Treat a directional effect as suggestive, as the flow term.
+
+The AIC counts the MLPE parameters, the transformation and shape of each selected variable, the relative weights of the symmetric variables and the strength of each directional one, the maximum resistance per km (if a symmetric variable uses it), and the flow rate (if the model has a flow term). In addition to the outputs described above, SAMC runs produce:
 
 | File Name                                    | Description                                                                                         |
 |----------------------------------------------|-----------------------------------------------------------------------------------------------------|
 | output.Model-Best.CFPTMatrix.tsv             | Conditional first passage times among sites (row = origin, column = destination); not symmetric     |
-| output.Model-Best.TransitionEdges.tsv        | Each reach's resistance per km, and the probabilities of moving downstream and upstream inside it (set by the flow term) |
+| output.Model-Best.TransitionEdges.tsv        | Each reach's resistance per km, and the probabilities of moving downstream and upstream inside it (set by the flow term and the directional variables; the mean over the reach's inner points) |
 | output.Model-Best.streamsByTransition.pdf    | Maps of the resistance per km and of the probability of moving downstream                           |
 | output.adjacencyMatrix.tsv                   | Reach adjacency (1 = column reach is downstream of row reach; -1 = upstream)                        |
 | output.graphOrigin.pdf, graphDirectionality.pdf | The inferred outlet, and the flow direction of each reach                                        |
 | output.upstreamChanges.tsv, .pdf             | Share of upstream steps on which each variable rises, stays the same, or falls                      |
 | output.flowProfile.tsv                       | AIC of flow alone at each rate tried when fitting it, in both directions (rate 0 = distance alone)  |
 
-(and the same for `Model-Average`). The Hall of Fame includes `$var_asym` (always 0), `max_resistance` and `flow` (the rate; 0 = no flow term) columns. `Null-Model.tsv` includes two SAMC reference models: `samc_distance`, distance alone (resistance 1 per km everywhere, i.e. no landscape or flow effect), and `samc_flow`, flow alone (the same plus the flow term, with its rate fitted and given in the `flow` column). The Hall of Fame reports each model's AIC difference from them, `delta_aic_distance` and `delta_aic_flow` (positive = the model fits better, as for `delta_aic_null`), to judge whether the variables explain genetic distances beyond distance and flow alone.
+(and the same for `Model-Average`). The Hall of Fame includes `$var_asym` (1 = directional), `max_resistance` and `flow` (the rate; 0 = no flow term) columns. `Null-Model.tsv` includes two SAMC reference models: `samc_distance`, distance alone (resistance 1 per km everywhere, i.e. no landscape or flow effect), and `samc_flow`, flow alone (the same plus the flow term, with its rate fitted and given in the `flow` column). The Hall of Fame reports each model's AIC difference from them, `delta_aic_distance` and `delta_aic_flow` (positive = the model fits better, as for `delta_aic_null`), to judge whether the variables explain genetic distances beyond distance and flow alone.
 
 If the downstream reach of the outlet is not in the input network (e.g. it was clipped), the reaches meeting at the outlet are linked to each other directly, with a warning; including it is preferable. For example, using the bundled dataset (see [Example Dataset](#example)):
 
@@ -515,7 +535,7 @@ On the river, ResistNet uses:
 
 * a lattice of the river with points at confluences, tips, the outlet and the sites, and about `--coal_cell_km` apart in between (default 5 km), whatever the reaches' boundaries (the coalescence times need a system the size of the number of pairs of points, so the points are kept few);
 * movement rates from the standard model's resistance per km (ResistanceGA's surface): the rate of a lineage at point x moving to its neighbour y is the link's conductance (1 / the reaches' resistances per km in series over the river it covers), divided by the length of river around x, a finite-volume version of a diffusion along the river, so that results don't depend on the lattice's spacing;
-* coalescence rates 1 / (density x length of river around each point), the population living there (`--coal_density`, default 1000 per km: on the example data, fits do not change from 100 per km up);
+* coalescence rates 1 / (density x length of river around each point), the population living there (`--coal_density`, default 1000 per km: on the example data, fits do not change from 100 per km up). The density is a hyperparameter and is not searched, but `--coal_prefit` fits it before the search: flow alone (the flow term with its rate refitted, as `coal_flow`) is profiled over a log grid half a decade apart (`--coal_density_range`, default 10 to 10<sup>6</sup> per km) and refined around the best, with distance alone beside it (`densityProfile.tsv`). The best density is then fixed in the search and counted as one parameter in every coalescent model's AIC, the reference models `coal_distance` and `coal_flow` included. A best density at either end of the grid is reported as at the limit, with the AIC gained over the last half decade. With gene flow biased along the river the density matters, because the size of the flow rate depends on it. On individual-based simulations (RangeShifter, Black River network) biased downstream by 0.03 per km, flow alone fitted 84 AIC better at the pre-fitted density (252 per km) than at the default, its rate moved from -0.019 to -0.024, and a spurious variable that the search added at the default gained 136 AIC there and 20 at the pre-fitted density. With a bias of 0.01 per km, the pre-fitted density (255) gave flow alone with a rate of -0.0092, the truth being -0.01. Without bias, the profile was flat from about 300 per km up;
 * the flow term of the SAMC model, multiplying each move by exp(-rate x km moved upstream). The lineages move back in time, so **a negative rate means gene flow biased downstream**;
 * linearised F<sub>ST</sub> between sites from the coalescence times (Slatkin 1991), (C<sub>ij</sub> - C<sub>w</sub>) / C<sub>w</sub>, with C<sub>w</sub> the mean of the two within-site times, fitted with MLPE as the other models, so that their AICs can be compared.
 
@@ -525,7 +545,7 @@ Checks: Lundgren & Ralph's own R code gives the same coalescence times (to 1e-12
 
 ### Interactive report <a name="html_report"></a>
 
-Every run also writes an interactive HTML report, `DIR/NAME/NAME.report.html` (for `-o DIR/NAME`), with Plotly figures of each model's results: the best model and reference models, the Hall of Fame, the variables' importance (and, for the standard model, distance's share of the best model's resistance per km), the best model's response to each variable (as ResistanceGA's `Plot.trans`, with the network's reaches marked), the fit to the genetic distances (hover for each pair of sites), and a map of the network coloured by the model-averaged or best model's resistances per km (on a log scale; or, for SAMC, the probabilities of moving downstream and upstream), with the sampling sites; and, with `--model both`, the comparison of the two models. The report works offline (one file, about 5 MB), and is built only from the run's output files, so it can be rebuilt (e.g. after editing them) with:
+Every run also writes an interactive HTML report, `DIR/NAME/NAME.report.html` (for `-o DIR/NAME`), with Plotly figures of each model's results: the best model and reference models, the Hall of Fame, the variables' importance (and, for the standard model, distance's share of the best model's resistance per km), the best model's response to each variable (as ResistanceGA's `Plot.trans`, with the network's reaches marked), the fit to the genetic distances (hover for each pair of sites), and a map of the network coloured by the model-averaged or best model's resistances per km (on a log scale; or, for SAMC, the probabilities of moving downstream and upstream), with the sampling sites; and, with `--model all` or `--model both`, the comparison of the models. The report works offline (one file, about 5 MB), and is built only from the run's output files, so it can be rebuilt (e.g. after editing them) with:
 
 ```
 reportResistnet.py -o DIR/NAME
@@ -535,7 +555,7 @@ Each figure's data is in one of the run's tables (e.g. `*.pairwise.tsv`, `*.Hall
 
 ### Comparing the two models <a name="compare"></a>
 
-With `--model both`, `ResistNet` fits the standard model and then the SAMC model, each with its own search, Hall of Fame, model averaging and outputs (in `DIR/NAME/resistance/` and `DIR/NAME/samc/`), and then ranks the models of both, with the reference models, by AIC. Both are fitted with the same MLPE to the same genetic distances, so their AICs are comparable; this is checked (the null and distance-only models of both must be identical). These outputs are written to `DIR/NAME/`:
+With `--model all`, `ResistNet` fits the standard model, the SAMC model and the coalescent model (`--model both`: the first two), each with its own search, Hall of Fame, model averaging and outputs (in `DIR/NAME/resistance/`, `DIR/NAME/samc/` and `DIR/NAME/coalescent/`), and then ranks the models of all of them, with the reference models, by AIC. They are fitted with the same MLPE to the same genetic distances, so their AICs are comparable; this is checked (the null and distance-only models must be identical). Each model keeps its own model average: averaging across model types is not done, since their distances measure different things (path resistance, passage time, coalescence time). The joint Akaike weights and variable importance below are a ranking device; differences of a few tens of AIC can be noise (pairwise MLPE overstates the evidence; see [Reading the flow rate](#samc)). These outputs are written to `DIR/NAME/`:
 
 | File Name                    | Description                                                                                                                                                                                              |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -616,7 +636,9 @@ Arguments:
 SAMC (directional) simulations:
     --samc: Simulate conditional first passage times (mean of the two
         directions) under a SAMC model, instead of effective resistances;
-        the input table may have an ASYM column (1 = directional)
+        the input table may have an ASYM column (1 = directional, with
+        strength WEIGHT x 0.1 per km, as when fitting with the default
+        --max_flow)
     --ne: Effective population size at every site (default=100)
     --flow: Flow rate per km (positive = moving upstream harder;
         default=0, no flow term)
@@ -732,7 +754,7 @@ predictResistnet.py -s other_watershed.shp -m out/resistance/out.modelSpec.json 
 
 Because every rescaling uses the fitted network's ranges, a reach with the same values as a reach of the fitted network gets the same result. Values outside those ranges are clamped to them (with a warning giving the share of reaches affected for each variable), so predictions far outside the fitted network's conditions are flat rather than extrapolated. The variables' combined value is a weighted mean of their clamped values, so it is always within range. If most reaches are affected, the predicted values barely differ from each other. Variables whose ranges are tied to position in the watershed (e.g. `DIST_DN_KM`, the distance to the sea) rarely overlap between watersheds, so models using them transfer poorly; the SAMC flow rate is per km and transfers as it is. Models are applied reach by reach: if the fitted network merged reaches into longer segments (e.g. the `EDGE_ID` segments of `autoStreamTree` outputs), their values were aggregated over those segments.
 
-For a standard model, the output (`other.predicted.tsv`, and `other.predicted.gpkg` with the reaches) gives each reach's resistance per km (`resistance`, from 1 to the model's maximum resistance per km) and, if the reaches have `--length_col`, that times the reach's length (`reach_resistance`, which is what sums along paths). A SAMC model gives the same (its resistance per km is the standard model's) and the probability of moving downstream inside each reach (`p_downstream`: from a state whose two neighbours are on the reach, so it depends only on the flow term and the reach's link length, `--length_col` / its number of `cell_km` pieces; NA for reaches of one piece). `-n` selects a model by its rank (default: the best).
+For a standard model, the output (`other.predicted.tsv`, and `other.predicted.gpkg` with the reaches) gives each reach's resistance per km (`resistance`, from 1 to the model's maximum resistance per km) and, if the reaches have `--length_col`, that times the reach's length (`reach_resistance`, which is what sums along paths). A SAMC model gives the same (its resistance per km is the standard model's) and the probability of moving downstream inside each reach (`p_downstream`: from a state whose two neighbours are on the reach, so it depends only on the flow term and the reach's link length, `--length_col` / its number of `cell_km` pieces; NA for reaches of one piece), unless the model has directional variables: their effects depend on the neighbouring reaches' values, which a reach layer does not connect, so `p_downstream` is not given and `resistance` is that of the symmetric variables. `-n` selects a model by its rank (default: the best).
 
 ### Integration Into Workflows <a name="workflows"></a>
 

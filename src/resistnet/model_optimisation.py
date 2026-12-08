@@ -28,8 +28,7 @@ from resistnet.hall_of_fame import HallOfFame
 
 class ModelRunner:
     """
-    Class to handle running the genetic algorithm for optimizing a ResistNet
-    model.
+    Class to handle running the model search for a ResistNet model.
 
     Attributes:
         seed (int): Seed for random number generator.
@@ -40,7 +39,6 @@ class ModelRunner:
         result_queue (Queue): Queue for results.
         workers (list): List of worker processes.
         bests (HallOfFame): Hall of fame for best models.
-        toolbox (deap.base.Toolbox): Toolbox for genetic algorithm.
         logger (list): List to store logging information.
     """
 
@@ -447,24 +445,22 @@ class ModelRunner:
         if worker_type in ("samc", "coalescent"):
             worker_args['adj'] = self.resistance_network._adj
             worker_args['origin'] = self.resistance_network._origin
-            worker_args['R'] = self.resistance_network._R
             worker_args['fixAsym'] = self.fixAsym
             worker_args['max_resist'] = self.resistance_network.max_resist
             worker_args['fix_resist'] = self.resistance_network.fix_resist
-            worker_args['flow_pos'] = self.resistance_network._flow_pos
             worker_args['max_flow'] = self.resistance_network.max_flow
             worker_args[
                 'allSymmetric'
                 ] = self.resistance_network.allSymmetric
-            worker_args[
-                'edge_site_indices'
-                ] = self.resistance_network._edge_site_indices
             worker_args['lattice'] = self.resistance_network._lattice
             worker_args['site_states'] = self.resistance_network._site_states
             worker_args['R_lat'] = self.resistance_network._R_lat
             worker_args['cell_km'] = self.resistance_network.cell_km
             worker_args['absorption'] = self.resistance_network.absorption
             worker_args['pairs'] = self.resistance_network.pairs
+        if worker_type == "coalescent":
+            worker_args['density_k'] = getattr(self.resistance_network,
+                                               "density_k", 0)
 
         fd, self._worker_args_file = tempfile.mkstemp(
             prefix="resistnet_worker_", suffix=".pkl")
@@ -716,7 +712,6 @@ class ModelRunnerTPE(ModelRunner):
             verbose (bool): Flag to control verbosity of output.
         """
         super().__init__(resistance_network, seed, verbose)
-        self.toolbox = None
 
         self.max_evals = 100
         self.num_workers = 10
@@ -810,8 +805,9 @@ class ModelRunnerTPE(ModelRunner):
 
             # Directional effect (SAMC only): 1 = moving towards higher
             # (transformed) values is harder, 0 = symmetric; the reversed
-            # transformations give the opposite direction. Not on the
-            # lattice (directional False), where only the flow term is
+            # transformations give the opposite direction. Not where
+            # variables can't be directional (directional False: the
+            # coalescent model, whose only direction is the flow term)
             if self.num_attributes == 5:
                 directional = getattr(self.resistance_network,
                                       "directional", True)
@@ -902,7 +898,7 @@ class ModelRunnerTPE(ModelRunner):
     def run_tpe(self, max_evals=100, threads=4, fitmetric="aic",
                 fixWeight=None, fixShape=None, fixAsym=False, min_weight=None,
                 max_shape=None, only_keep=None,
-                use_full=False, verbose=True, report_all=False, nFail=200,
+                use_full=False, verbose=True, report_all=False, nFail=None,
                 awsum=0.95, fixed_params=None, out=None, plot=True, reps=10,
                 n_startup=40, n_candidates=48, gamma=0.15, pweight=0.7,
                 fixFlow=False):
@@ -924,9 +920,10 @@ class ModelRunnerTPE(ModelRunner):
             verbose (bool): Flag to control verbosity of output.
             report_all (bool): Flag to generate full outputs for all retained
                                models.
-            nFail (int): Stop after this many iterations without improving
-                         the best model, counted after the n_startup random
-                         start-up iterations.
+            nFail (int, optional): Stop after this many iterations without
+                         improving the best model, counted after the
+                         n_startup random start-up iterations. None
+                         (default): run all max_evals iterations.
             awsum (float): Cumulative Akaike weight threshold to retain top N
                            models.
             fixed_params (dict): Fixed parameters to narrow the search space.
@@ -968,7 +965,7 @@ class ModelRunnerTPE(ModelRunner):
 
             for iteration in range(max_evals):
                 # Check if the global failure threshold has been reached
-                if global_fails >= nFail:
+                if nFail is not None and global_fails >= nFail:
                     print(f"Stopping due to {nFail} consecutive failures")
                     break
 
@@ -1163,18 +1160,6 @@ class ModelRunnerTPE(ModelRunner):
         except Exception as e:
             print(f"An error occurred while processing the Hall of Fame: {e}")
             raise
-
-
-def weight_generator(min_weight):
-    # Decide at random whether the weight will be positive or negative
-    def generate():
-        if random.random() < 0.5:
-            # Generate a negative weight
-            return random.uniform(-1.0, -min_weight)
-        else:
-            # Generate a positive weight
-            return random.uniform(min_weight, 1.0)
-    return generate
 
 
 def dummy_objective(params):

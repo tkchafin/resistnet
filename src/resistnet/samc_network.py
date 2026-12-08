@@ -20,6 +20,72 @@ from resistnet.resistance_network import SimResistanceNetwork
 
 # Smallest non-zero flow rate searched (per km)
 MIN_FLOW = 1e-3
+# Default cap of the flow rate: 2 x rate x span <= 2 x FLOW_SPAN_CAP, the
+# total log-asymmetry of moves along the network. Fitted rates on NMT,
+# Black and White stayed within 17 on that scale; the coalescent model's
+# solve stays accurate (relative residual < 1e-5) up to about 30, and
+# breaks down from about 50 (review/samc_diagnostics/defaults/flowcap).
+FLOW_SPAN_CAP = 15.0
+# Upper limit on the number of SAMC lattice states with the default cell
+MAX_AUTO_STATES = 20000
+
+
+def network_span(K, length_col):
+    """
+    The distance (km) from the outlet to the furthest node of a network
+    directed towards its outlet.
+
+    Args:
+        K (networkx.DiGraph): The network, edges pointing downstream.
+        length_col (str): Edge attribute giving the reach length (km).
+
+    Returns:
+        float: The span (km).
+    """
+    outlets = [v for v in K.nodes if K.out_degree(v) == 0]
+    dist = nx.single_source_dijkstra_path_length(
+        K.reverse(copy=False), outlets[0],
+        weight=lambda u, v, d: float(d[length_col]))
+    return float(max(dist.values()))
+
+
+def auto_cell_km(K, length_col, max_states=MAX_AUTO_STATES):
+    """
+    The default SAMC cell: the network's shortest reach, which is its
+    native resolution (the shortest HydroRIVERS reach is one pixel of the
+    15 arc-second grid it is built on). Reaches shorter than the cell
+    become one short link that the walk over-weights, so the cell is not
+    larger than the shortest reach unless the lattice would have more than
+    max_states states, in which case it is the smallest cell that keeps
+    within that number.
+
+    Args:
+        K (networkx.DiGraph): The network.
+        length_col (str): Edge attribute giving the reach length (km).
+        max_states (int): Upper limit on the number of states.
+
+    Returns:
+        float: The cell (km).
+    """
+    L = np.array([float(d[length_col]) for _, _, d in K.edges(data=True)])
+    L = L[L > 0]
+    n_nodes = K.number_of_nodes()
+
+    def states(cell):
+        pieces = np.maximum(1, np.round(L / cell))
+        return n_nodes + int(np.sum(pieces - 1))
+
+    cell = float(L.min())
+    if states(cell) <= max_states:
+        return cell
+    lo, hi = cell, float(L.sum())
+    for _ in range(60):
+        mid = np.sqrt(lo * hi)
+        if states(mid) <= max_states:
+            hi = mid
+        else:
+            lo = mid
+    return float(hi)
 
 
 class ResistanceNetworkSAMC(ResistanceNetwork):
@@ -33,8 +99,10 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
     1 / (mean resistance per km x distance), the resistance per km being
     the standard model's (ResistanceGA's surface, 1 + (K - 1) x the
     weighted mean of the transformed variables), optionally times a flow
-    term. The distance between two sites combines the conditional passage
-    times of the two directions (absorption and pairs: see __init__).
+    term and the effects of directional variables (see
+    directional_potential()). The distance between two sites combines the
+    conditional passage times of the two directions (absorption and pairs:
+    see __init__).
 
     Attributes:
         network (NetworkX graph): The network graph.
@@ -59,13 +127,15 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
 
     # Names of the reference models (evaluate_null_model())
     null_prefix = "samc"
+    # Variables can be directional (see directional_potential())
+    directional = True
 
     def __init__(self, network, shapefile, sizes, coords, variables, inmat,
                  agg_opts, pop_agg="ARITH", reachid_col="HYRIV_ID",
                  length_col="LENGTH_KM", infer_origin="NEXT_DOWN",
                  origin=None, out="out", verbose=True, minimize=False,
-                 ne=100, max_resist=1000, fix_resist=None, max_flow=0.1,
-                 cell_km=1.0, absorption="none", pairs="max"):
+                 ne=100, max_resist=1000, fix_resist=None, max_flow=None,
+                 cell_km=None, absorption="none", pairs="mean"):
         """
         Constructs all the necessary attributes for the ResistanceNetwork
         object.
@@ -98,24 +168,36 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
             fix_resist (float, optional): Fix that maximum resistance
                         instead of optimising it.
             max_flow (float): Upper limit of the flow term's rate (per km;
-                        see flow_rate()). Defaults to 0.1: in simulations,
-                        gene flow biased by up to 0.05 per km gave rates
-                        within 0.03, and larger rates appeared only as
-                        artefacts.
+                        see flow_rate()). Defaults to FLOW_SPAN_CAP / the
+                        network's span (km from the outlet to the
+                        furthest node), so that 2 x rate x span <= 30
+                        on any network.
             cell_km (float): Distance between neighbouring states of the
-                        lattice (km). Defaults to 1.
+                        lattice (km). Defaults to the network's shortest
+                        reach (see auto_cell_km()).
             absorption (str): "none" (default): no absorption, so the
                         passage times are hitting times; "sites": a walker
                         at a site is absorbed with probability 1/(2 Ne) per
                         visit.
             pairs (str): How the passage times of the two directions
-                        between two sites are combined: "max" (default) or
-                        "mean". With absorption "none" and pairs "max", the
-                        flow term recovered the direction of gene flow in
-                        simulations, the walker moving like a lineage traced
-                        back in time (a negative rate = gene flow biased
-                        downstream); with absorption at the sites or the
-                        mean, it did not.
+                        between two sites are combined: "mean" (default) or
+                        "max". With no resistance, flow or absorption, the
+                        mean is exactly the network distance, so SAMC's
+                        distance model is distance; the maximum is distance
+                        times an effect of position (on a line, pairs near
+                        either end get up to 1.86 times their distance),
+                        which resistance surfaces and the flow term can
+                        absorb. With gene flow biased downstream (an
+                        individual-based simulation, and the coalescent
+                        model's exact expectation), the flow term's sign
+                        was right with either (negative: the walker moves
+                        like a lineage traced back in time). Without bias,
+                        the maximum found false downstream directions on a
+                        branching network (8 of 10 simulated replicates,
+                        the mean 1); on a line, where a uniform bias leaves
+                        little trace, the mean sometimes claimed the
+                        reversed direction (5 of 40 biased replicates with
+                        a gain above 25 AIC, the maximum none).
         """
         self.network = network
         self.shapefile = shapefile
@@ -146,8 +228,6 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
             raise ValueError("pairs must be 'mean' or 'max'")
         self.absorption = absorption
         self.pairs = pairs
-        # Variables can't be directional on the lattice
-        self.directional = False
 
         # Additional attributes for internal use
         self.minimized_subgraph = None
@@ -168,10 +248,6 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         self._edge_origin = None
         self._reach_origin = None
         self._Kd = None
-        self._edge_absorption = None
-        self._R = None
-        self._edge_site_indices = None
-        self._flow_pos = None
         self._lattice = None
         self._site_states = None
         self._R_lat = None
@@ -185,11 +261,18 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
 
         # direct graph
         self.polarise_network(self._origin)
-        self._flow_pos = self.flow_positions()
         self.plot_upstream_changes(self.output_prefix)
 
-        # calculate edge-wise absorption
-        self.calculate_absorption()
+        # Defaults that depend on the network
+        if self.cell_km is None:
+            self.cell_km = auto_cell_km(self._K, self.length_col)
+        if self.max_flow is None:
+            self.max_flow = max(
+                FLOW_SPAN_CAP / network_span(self._K, self.length_col),
+                10 * MIN_FLOW)
+        if self.verbose:
+            print(f"Lattice cell {self.cell_km:.4g} km; flow rate cap "
+                  f"{self.max_flow:.4g} per km")
 
         # The lattice the walker moves on
         self.build_lattice()
@@ -467,79 +550,6 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         adj_out = self.output_prefix + ".adjacencyMatrix.tsv"
         np.savetxt(adj_out, dense_adj_matrix, delimiter='\t', fmt='%d')
 
-    def flow_positions(self):
-        """
-        Distance along the flow from the middle of each reach to the outlet of
-        the network (in the units of length_col, i.e. km).
-
-        Differences between adjacent reaches are the distance moved upstream
-        (positive) or downstream (negative) between their midpoints; up to a
-        constant, this is the distance to the sea (DIST_DN_KM in
-        HydroRIVERS) at each reach's midpoint.
-
-        Returns:
-            numpy.ndarray: Position of each reach, ordered as self._edge_order
-        """
-        eid = self.reachid_col
-        length = {d[eid]: d[self.length_col]
-                  for _, _, d in self._K.edges(data=True)}
-        L = np.array([float(length[e]) for e in self._edge_order])
-        rows, cols = self._adj.nonzero()
-        down = np.asarray(self._adj[rows, cols]).ravel() == 1
-        nxt = dict(zip(rows[down], cols[down]))
-
-        # Distance from the downstream end of each reach to the outlet
-        below = np.full(len(L), np.nan)
-        for start in range(len(L)):
-            chain = [start]
-            while chain[-1] in nxt and np.isnan(below[chain[-1]]):
-                chain.append(nxt[chain[-1]])
-            last = chain[-1]
-            if np.isnan(below[last]):
-                below[last] = 0.0
-            for s in reversed(chain[:-1]):
-                below[s] = below[nxt[s]] + L[nxt[s]]
-        return below + L / 2.0
-
-    def calculate_absorption(self):
-        # Initialize the array for absorption values, filled with zeros
-        n = len(self._edge_order)
-        self._edge_absorption = [0] * n
-
-        # Mapping from edge IDs to indices in the absorption array
-        edge_to_idx = {
-            edge_id: idx for idx, edge_id in enumerate(self._edge_order)}
-
-        sites = list(self._points_snapped.keys())
-        tips = [None] * len(sites)
-        # Iterate over edges in the graph
-        for u, _, edge_data in self._K.edges(data=True):
-            # Get the edge ID from edge_data using the identifier column name
-            if self.reachid_col in edge_data:
-                edge_id = edge_data[self.reachid_col]
-                if edge_id in edge_to_idx:
-                    # Determine if the 'source' node (u) is sample site
-                    if u in sites:
-                        # Get size
-                        if u in self._sizes:
-                            pop_size = self._sizes[u]
-                            # Calculate the absorption value for the edge
-                            # 1/2Ne (prob 2 alleles coalesce)
-                            absorption_value = 1 / (2 * pop_size)
-                            idx = edge_to_idx[edge_id]
-                            self._edge_absorption[idx] = absorption_value
-                            tips[sites.index(u)] = idx
-                        else:
-                            print(f"Population size missing for {u}")
-        missing = [s for s, t in zip(sites, tips) if t is None]
-        if missing:
-            raise ValueError(
-                f"No downstream reach found for sample sites {missing}"
-            )
-        self._R = np.array(self._edge_absorption)
-        self._R = self._R.reshape(-1, 1)
-        self._edge_site_indices = tips
-
     def read_sizes(self):
         """
         Reads the population sizes file and returns it as a DataFrame.
@@ -677,8 +687,8 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
                                shape, direction) per variable, optionally
                                followed by the maximum resistance per km
                                and the flow rate (see flow_rate()).
-                               Direction must be 0: variables can't be
-                               directional on the lattice.
+                               Direction 1 makes a variable directional
+                               (see directional_potential()).
 
         Returns:
             tuple: A tuple containing the fitness value and the results of the
@@ -705,9 +715,12 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
     def surface_parameters(self, individual):
         """
         Counts the surface parameters estimated for a model (see
-        ResistanceNetwork.surface_parameters): transformations, shapes and
-        relative weights, the maximum resistance per km if it was
-        optimised, and the flow rate if the model has a flow term.
+        ResistanceNetwork.surface_parameters): a transformation and shape
+        for each selected variable; the relative weights of the symmetric
+        variables (m - 1 for m) and the strength of each directional one
+        (see directional_potential()); the maximum resistance per km if it
+        was optimised and a symmetric variable uses it; and the flow rate
+        if the model has a flow term.
 
         Args:
             individual (list): Model specification, as for evaluate().
@@ -715,13 +728,18 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         Returns:
             int: The number of surface parameters.
         """
-        n_var = len(self._predictors.columns) * self.num_attributes
-        n_sel = sum(
-            1 for s in individual[0:n_var:self.num_attributes] if s == 1
-        )
-        k = super().surface_parameters(individual[:n_var])
+        n_att = self.num_attributes
+        n_var = len(self._predictors.columns) * n_att
+        sel = [i for i in range(0, n_var, n_att) if individual[i] == 1]
+        n_dir = sum(1 for i in sel if individual[i + 4] == 1)
+        n_sym = len(sel) - n_dir
+        k = 0
+        if not getattr(self, "fixShape", False):
+            k += 2 * len(sel)
+        if not getattr(self, "fixWeight", False):
+            k += max(n_sym - 1, 0) + n_dir
         # The maximum resistance, if it was optimised
-        if len(individual) > n_var and self.fix_resist is None and n_sel:
+        if len(individual) > n_var and self.fix_resist is None and n_sym:
             k += 1
         if self.flow_rate(individual) != 0:
             k += 1
@@ -896,7 +914,8 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         rho = self.resistance_surface(model)
         rho = (np.ones(len(self._edge_order)) if rho is None
                else rho.to_numpy(dtype=float))
-        moves = self._lattice.reach_moves(self.flow_rate(model))
+        moves = self._lattice.reach_moves(self.flow_rate(model),
+                                          self.directional_potential(model))
         return cfpt, np.column_stack((rho, moves))
 
     def _transition_matrix(self, individual):
@@ -922,9 +941,10 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         Movement weights between neighbouring states of the lattice: samc's
         conductance, 2 / ((r_i + r_j) x distance), from the resistance per
         km of each reach (see resistance_surface(): 1 + (K - 1) x the
-        weighted mean of the transformed variables, as the standard model;
-        1 without variables), times the flow term if any (see
-        flow_rate()).
+        weighted mean of the transformed symmetric variables, as the
+        standard model; 1 without them), times the flow term if any (see
+        flow_rate()) and the directional variables' effects (see
+        directional_potential()).
 
         Args:
             individual (list): Model specification, as for evaluate().
@@ -936,7 +956,8 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         movement = self._surface_and_flow(individual)
         if movement is None:
             return None
-        return self._lattice.weights(*movement)
+        return self._lattice.weights(
+            *movement, potential=self.directional_potential(individual))
 
     def _surface_and_flow(self, individual):
         """
@@ -948,30 +969,118 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
 
         Returns:
             tuple: Resistance per km of each reach (numpy.ndarray in edge
-                   order; None without variables: 1, distance alone) and
-                   the flow rate, or None if no variable is selected and
-                   there is no flow term.
+                   order; None without symmetric variables: 1, distance
+                   alone) and the flow rate, or None if no variable is
+                   selected and there is no flow term.
         """
-        n_att = self.num_attributes
-        for i, v in enumerate(self._predictors.columns):
-            if individual[i * n_att] == 1 and individual[i * n_att + 4] == 1:
-                raise ValueError(
-                    f"{v} is directional: variables can't be directional "
-                    "on the lattice (only the flow term is)")
+        directional = self._directional_variables(individual)
+        if directional and not self.directional:
+            raise ValueError(
+                f"{directional[0]} is directional: this model's variables "
+                "can't be directional (only the flow term is)")
         rho = self.resistance_surface(individual)
         rate = self.flow_rate(individual)
-        if rho is None and rate == 0:
+        if rho is None and rate == 0 and not directional:
             return None
         return (None if rho is None else rho.to_numpy(dtype=float)), rate
+
+    def _directional_variables(self, individual):
+        """The selected variables with direction 1, in column order."""
+        n_att = self.num_attributes
+        return [v for i, v in enumerate(self._predictors.columns)
+                if individual[i * n_att] == 1
+                and individual[i * n_att + 4] == 1]
+
+    def _symmetric(self, individual):
+        """The model with its directional variables deselected: the
+        variables of its resistance surface."""
+        n_att = self.num_attributes
+        ind = list(individual)
+        for i in range(len(self._predictors.columns)):
+            if ind[i * n_att + 4] == 1:
+                ind[i * n_att] = 0
+        return ind
+
+    def resistance_surface(self, individual):
+        """
+        The resistance surface of a model (see
+        ResistanceNetwork.resistance_surface()), from its symmetric
+        variables only: directional variables act through their changes
+        between neighbouring states (see directional_potential()).
+
+        Args:
+            individual (list): Model specification, as for evaluate().
+
+        Returns:
+            pd.Series: Resistance per km of each reach (None if no
+                       symmetric variable is selected).
+        """
+        return super().resistance_surface(self._symmetric(individual))
+
+    def contributions(self, individual):
+        """
+        The shares of the resistance per km (see
+        ResistanceNetwork.contributions()), from the symmetric variables
+        (directional ones are not part of the resistance surface).
+        """
+        return super().contributions(self._symmetric(individual))
+
+    def directional_strength(self, weight):
+        """
+        The strength of a directional variable from its weight: weight x
+        max_flow, a rate per km as the flow term's (see
+        directional_potential()).
+        """
+        return float(weight) * float(self.max_flow)
+
+    def directional_potential(self, individual):
+        """
+        The directional variables' potential at each state of the lattice
+        (see Lattice.weights()): each move's weight is multiplied by
+        exp(-(U_to - U_from)), so that moving towards higher (transformed)
+        values of a directional variable is harder, and the reversed
+        transformations give the opposite direction. For each directional
+        variable, U = strength x span x x, with x its transformed values
+        (0-1) at the states (see Lattice.state_values()), span the distance
+        from the outlet to the furthest state (km) and strength = weight x
+        max_flow (per km). A variable rising steadily from 0 at the outlet
+        to 1 at the furthest state is so the flow term (see flow_rate())
+        with rate = strength. Directional variables are not part of the
+        resistance surface.
+
+        Args:
+            individual (list): Model specification, as for evaluate().
+
+        Returns:
+            numpy.ndarray: Potential of each state, or None without
+                           directional variables.
+        """
+        n_att = self.num_attributes
+        U = None
+        for i, v in enumerate(self._predictors.columns):
+            if individual[i * n_att] != 1 or individual[i * n_att + 4] != 1:
+                continue
+            x = self.transform(self._predictors[v],
+                               individual[i * n_att + 2],
+                               individual[i * n_att + 3])
+            u = (self.directional_strength(individual[i * n_att + 1])
+                 * self._lattice.span
+                 * self._lattice.state_values(x.to_numpy(dtype=float)))
+            U = u if U is None else U + u
+        return U
 
     def model_spec(self, individual):
         """
         Everything needed to compute a model's resistances for the reaches
         of another network (see resistnet.predict): as for the standard
-        model (each selected variable's range, transformation, shape,
-        weight and range after the transformation, and the maximum
-        resistance per km), plus the flow rate and the lattice's distance
-        between states.
+        model for its symmetric variables (each one's range,
+        transformation, shape, weight and range after the transformation,
+        and the maximum resistance per km), plus the flow rate, the
+        lattice's distance between states, and for each directional
+        variable its range, transformation, shape, range after the
+        transformation, strength (per km) and effective direction (see
+        effective_directions()), with the network's span (km; see
+        directional_potential()).
 
         Args:
             individual (list): Model specification, as for evaluate().
@@ -979,25 +1088,64 @@ class ResistanceNetworkSAMC(ResistanceNetwork):
         Returns:
             dict: The model specification (JSON-serialisable).
         """
-        spec = super().model_spec(individual)
+        spec = super().model_spec(self._symmetric(individual))
         spec["type"] = "samc"
         spec["flow"] = self.flow_rate(individual)
         spec["cell_km"] = float(self.cell_km)
         spec["absorption"] = self.absorption
         spec["pairs"] = self.pairs
+        n_att = self.num_attributes
+        directions = self.effective_directions(individual)
+        directional = {}
+        for i, v in enumerate(self._predictors.columns):
+            if v not in self._directional_variables(individual):
+                continue
+            var = self._variable_spec(v, individual[i * n_att + 2],
+                                      individual[i * n_att + 3])
+            var["strength"] = self.directional_strength(
+                individual[i * n_att + 1])
+            if v in directions:
+                var["higher_harder"] = directions[v]
+            directional[v] = var
+        if directional:
+            spec["directional"] = directional
+            spec["span_km"] = self._lattice.span
         return spec
 
     def effective_directions(self, individual):
         """
-        Variables can't be directional on the lattice, so there are none.
+        The effective direction of each directional variable in its raw
+        values: the share of moves between neighbouring states with
+        different values on which moving towards the higher value is harder
+        (by that variable). The direction applies to the transformed
+        values, so a decreasing transformation reverses it, and a humped
+        one (Ricker) gives a mix.
 
         Args:
             individual (list): Model specification, as for evaluate().
 
         Returns:
-            dict: Empty.
+            dict: Share for each selected directional variable.
         """
-        return {}
+        n_att = self.num_attributes
+        lat = self._lattice
+        out = {}
+        for i, v in enumerate(self._predictors.columns):
+            if v not in self._directional_variables(individual):
+                continue
+            raw = lat.state_values(self._predictors[v].to_numpy(dtype=float))
+            x = lat.state_values(self.transform(
+                self._predictors[v], individual[i * n_att + 2],
+                individual[i * n_att + 3]).to_numpy(dtype=float))
+            change = raw[lat.b] - raw[lat.a]
+            # Changes within rounding of the variable's range are none
+            moved = np.abs(change) > 1e-9 * np.ptp(raw)
+            if not moved.any():
+                continue
+            harder = (np.sign(x[lat.b] - x[lat.a])[moved]
+                      == np.sign(change[moved]))
+            out[v] = float(np.mean(harder))
+        return out
 
     def plot_inferred_origin(self, oname):
         # Extract the positions of the nodes in the graph
@@ -1213,14 +1361,10 @@ class ResistanceNetworkSAMCWorker(ResistanceNetworkSAMC):
         gendist (numpy.ndarray): Genetic distance matrix.
         adj (scipy.sparse matrix): Reach adjacency matrix.
         origin (tuple): Origin node.
-        R (numpy.ndarray): Absorption array R
         allSymmetric (bool): Ignore flow direction in the adjacency matrix.
-        edge_site_indices (list): Reach index of each site.
         fixAsym (bool): Directional variables are not searched.
         max_resist (float): Upper limit of the maximum resistance.
         fix_resist (float): Fixed maximum resistance (None to optimise).
-        flow_pos (numpy.ndarray): Position of each reach along the flow (see
-                                  flow_positions()).
         max_flow (float): Upper limit of the flow rate.
         lattice (Lattice): The lattice the walker moves on.
         site_states (list): Lattice state of each site.
@@ -1232,11 +1376,10 @@ class ResistanceNetworkSAMCWorker(ResistanceNetworkSAMC):
                  variables, agg_opts, fitmetric, fixWeight, fixShape,
                  min_weight, max_shape, inc, point_coords, points_names,
                  points_snapped, points_labels, predictors, edge_order,
-                 gendist, adj, origin, R, allSymmetric, edge_site_indices,
-                 fixAsym=False, max_resist=1000, fix_resist=None,
-                 flow_pos=None, max_flow=0.1, lattice=None,
-                 site_states=None, R_lat=None, cell_km=1.0,
-                 absorption="none", pairs="max"):
+                 gendist, adj, origin, allSymmetric, fixAsym=False,
+                 max_resist=1000, fix_resist=None, max_flow=0.1,
+                 lattice=None, site_states=None, R_lat=None, cell_km=1.0,
+                 absorption="none", pairs="mean"):
 
         self.network = network
         self.pop_agg = pop_agg
@@ -1261,7 +1404,6 @@ class ResistanceNetworkSAMCWorker(ResistanceNetworkSAMC):
         self.cell_km = cell_km
         self.absorption = absorption
         self.pairs = pairs
-        self.directional = False
 
         self._inc = inc
         self._origin = origin
@@ -1275,9 +1417,6 @@ class ResistanceNetworkSAMCWorker(ResistanceNetworkSAMC):
         self._edge_order = edge_order
         self._gendist = gendist
         self._adj = adj
-        self._R = R
-        self._edge_site_indices = edge_site_indices
-        self._flow_pos = flow_pos
         self._lattice = lattice
         self._site_states = site_states
         self._R_lat = R_lat
@@ -1306,13 +1445,20 @@ class SimResistanceNetworkSAMC(SimResistanceNetwork):
         infer_origin (str, optional): Attribute giving each reach's next
                                       downstream reach. Defaults to NEXT_DOWN.
         cell_km (float, optional): Distance between neighbouring states of
-                                   the lattice (km). Defaults to 1.
+                                   the lattice (km). Defaults to the
+                                   network's shortest reach, as when
+                                   fitting.
         absorption, pairs (str, optional): As for ResistanceNetworkSAMC.
+        max_flow (float, optional): As for ResistanceNetworkSAMC: a
+                                    directional variable's strength is its
+                                    weight x max_flow per km, as when
+                                    fitting. Defaults to FLOW_SPAN_CAP /
+                                    the network's span, as when fitting.
     """
     def __init__(self, network, reachid_col, length_col, verbose=False,
                  seed=None, ne=100, max_resistance=100.0, flow=0.0,
-                 infer_origin="NEXT_DOWN", cell_km=1.0, absorption="none",
-                 pairs="max"):
+                 infer_origin="NEXT_DOWN", cell_km=None, absorption="none",
+                 pairs="mean", max_flow=None):
         super().__init__(network, reachid_col, length_col, verbose=verbose,
                          seed=seed)
         self.ne = ne
@@ -1322,6 +1468,7 @@ class SimResistanceNetworkSAMC(SimResistanceNetwork):
         self.cell_km = cell_km
         self.absorption = absorption
         self.pairs = pairs
+        self.max_flow = max_flow
 
     def simulated_distances(self, vars, base):
         """
@@ -1352,7 +1499,7 @@ class SimResistanceNetworkSAMC(SimResistanceNetwork):
                 agg_opts={v: agg.get(v, "ARITH") for v in variables},
                 reachid_col=self.reachid_col, length_col=self.length_col,
                 infer_origin=self.infer_origin, ne=self.ne,
-                max_flow=max(1.0, abs(self.sim_flow)),
+                max_flow=self.max_flow,
                 cell_km=self.cell_km, absorption=self.absorption,
                 pairs=self.pairs, out=os.path.join(tmp, "sim"),
                 verbose=False)
@@ -1364,8 +1511,9 @@ class SimResistanceNetworkSAMC(SimResistanceNetwork):
                 individual += [0, 1.0, 0, 1.0, 0]
                 continue
             spec = spec.iloc[0]
+            asym = int(spec["ASYM"]) if "ASYM" in spec.index else 0
             individual += [1, float(spec["WEIGHT"]), int(spec["TRANSFORM"]),
-                           float(spec["SHAPE"]), 0]
+                           float(spec["SHAPE"]), asym]
         individual += [self.sim_max_resistance, self.sim_flow]
 
         R = net._R_lat
