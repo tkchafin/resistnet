@@ -345,11 +345,57 @@ def search(sc, m, V, thr, log, cache, corr):
         return m, path
 
 
+THR0 = 2.0  # the first stage's threshold
+LADDER = ()  # intermediate thresholds between THR0 and the final one
+#              (none: the study's validated selections went from 2 to 6)
+
+
+def rethreshold(sc, m, V, thr, log, corr):
+    """
+    From a selection made at a lower threshold, the selection at thr:
+    drop the weakest variable while dropping it raises the AIC by less than
+    thr; after any drop, search() at thr (steps, swaps, the two-move
+    check); without a drop, only the two-move check (the lower threshold's
+    end admitted no add at its own threshold, so none at thr).
+    """
+    cache = {}
+    path = []
+    m = polish(sc, m.spec, m.K) if m.spec else m
+    dropped = False
+    while m.spec:
+        res = {v: polish(sc, {u: x for u, x in m.spec.items() if u != v},
+                         m.K) for v in sorted(m.spec)}
+        res = refine(sc, res, 2, cache)
+        v = min(res, key=lambda u: res[u].aic)
+        d = res[v].aic - m.aic
+        path.append(dict(step="-", var=v, delta=round(d, 2)))
+        if d < thr - EPS:
+            log(f"-{v}: AIC {d:+.2f} dropped")
+            m = tsearch(sc, res[v], log)
+            dropped = True
+            continue
+        log(f"-{v}: AIC {d:+.2f} kept")
+        break
+    if dropped:
+        m, p = search(sc, m, V, thr, log, cache, corr)
+        path += p
+    else:
+        c = lookahead(sc, m, V, thr, log, cache, corr)
+        if c is not None:
+            m, p = search(sc, tsearch(sc, c, log), V, thr, log, cache, corr)
+            path += [dict(step="lookahead", **c.dump())] + p
+    return m, path
+
+
 def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
     """
-    Stepwise selection from two starts, the given model (e.g. the TPE
-    search's best) and distance alone; the end with the lower criterion
-    is selected.
+    Stepwise selection in two stages (as validated in the simulation
+    study): at threshold THR0 (2) from two starts, the given model (e.g.
+    the TPE search's best) and distance alone, the end with the lower
+    criterion kept; then re-thresholded (rethreshold()) at thr.
+    The low first threshold lets a forward search take a first small step
+    (e.g. one of two variables that matter mostly together), which a search
+    at 6 from distance alone would not take.
 
     Args:
         sc: a network_likelihood scorer.
@@ -357,12 +403,13 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
         start_K (float): its maximum resistance.
         variables (list, optional): candidate variables (default all of the
             network's).
-        thr (float): AIC threshold per variable.
+        thr (float): AIC threshold per variable of the selection.
         log (callable): progress messages.
 
     Returns:
-        dict: selected Model ("model"), both ends, the paths and the drop
-              cost of each selected variable.
+        dict: selected Model ("model"), both first-stage ends, the paths,
+              each stage's selection and the drop cost of each selected
+              variable.
     """
     V = list(variables) if variables is not None else list(sc.cols)
     t0 = time.time()
@@ -371,6 +418,7 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
         log(f"[{time.time() - t0:6.0f}s] {s}")
     cache = {}
     corr = sc.net._predictors[V].corr(method="spearman")
+    thr0 = min(THR0, thr)
     ends, paths = {}, {}
     starts = []
     if start_spec:
@@ -381,13 +429,23 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
     m0 = polish(sc, {}, 1.0)
     lg(f"start: distance alone, AIC {m0.aic:.2f}")
     starts.append(("distance", m0))
+    lg(f"== threshold {thr0:g}")
     for name, m in starts:
-        ends[name], paths[name] = search(sc, m, V, thr, lg, cache, corr)
+        ends[name], paths[name] = search(sc, m, V, thr0, lg, cache, corr)
         lg(f"end ({name}): {list(ends[name].vars()) or 'distance'} AIC "
            f"{ends[name].aic:.2f} criterion "
-           f"{criterion(ends[name], thr):.2f}")
-    k = min(ends, key=lambda x: criterion(ends[x], thr))
+           f"{criterion(ends[name], thr0):.2f}")
+    k = min(ends, key=lambda x: criterion(ends[x], thr0))
     m = ends[k]
+    stages = {f"{thr0:g}": m.dump()}
+    for t in [x for x in LADDER if thr0 < x < thr] + (
+            [thr] if thr > thr0 else []):
+        lg(f"== threshold {t:g}")
+        m, p = rethreshold(sc, m, V, t, lg, corr)
+        paths[f"threshold_{t:g}"] = p
+        stages[f"{t:g}"] = m.dump()
+        lg(f"threshold {t:g}: {list(m.vars()) or 'distance'} AIC "
+           f"{m.aic:.2f}")
     # the final model's fit (variance parameters) and each variable's cost
     m = Model(m.spec, m.K, sc.aic(m.spec, m.K, full=True))
     vp = sc.variance_parameters()
@@ -401,7 +459,7 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
        f"AIC cost of dropping each: {drops}")
     return dict(model=m, from_start=k, drop_costs=drops, thr=thr,
                 variance=vp, ends={x: ends[x].dump() for x in ends},
-                paths=paths, evaluations=sc.nev,
+                stages=stages, paths=paths, evaluations=sc.nev,
                 seconds=round(time.time() - t0))
 
 
@@ -417,7 +475,8 @@ def write_selection(res, info, prefix, net, sc):
     out = dict(info, selected=list(m.vars()), aic=round(m.aic, 3),
                thr=res["thr"], from_start=res["from_start"],
                drop_costs=res["drop_costs"], variance=res["variance"],
-               model=m.dump(), ends=res["ends"], paths=res["paths"],
+               model=m.dump(), ends=res["ends"], stages=res["stages"],
+               paths=res["paths"],
                evaluations=res["evaluations"], seconds=res["seconds"])
     with open(f"{prefix}.selection.json", "w") as fh:
         json.dump(out, fh, indent=1)
