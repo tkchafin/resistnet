@@ -7,15 +7,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v4
 
+    # setup-miniconda v2 no longer finds a bundled Miniconda on GitHub's
+    # runners ("No installed conda 'base' environment found"): v3 installs
+    # Miniforge itself
     - name: Setup Miniconda
-      uses: conda-incubator/setup-miniconda@v2
+      uses: conda-incubator/setup-miniconda@v3
       with:
+        miniforge-version: "latest"
         auto-update-conda: true
         environment-file: environment.yml
         activate-environment: resistnet
-        use-mamba: true
 
     - name: Install Package
       shell: bash -l {0}
