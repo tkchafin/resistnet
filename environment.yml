@@ -26,9 +26,9 @@ dependencies:
   - hyperopt
   - mantel
   - pysam
-  # River network functions are shared with autoStreamTree
-  # (autostreamtree.network); until a release includes them, install it
-  # from GitHub (then: - autostreamtree, from the ecoevoinfo channel);
-  # pip also updates mantel (>= 2.2.1, for numpy 2) from PyPI
+  # River network functions and the VCF input (--vcf) come from
+  # autoStreamTree >= 1.2.0 (autostreamtree.network,
+  # autostreamtree.functions.population_distances); installed from its
+  # GitHub release; pip also updates mantel (>= 2.2.1, for numpy 2) from PyPI
   - pip:
-    - git+https://github.com/tkchafin/autostreamtree
+    - git+https://github.com/tkchafin/autostreamtree@1.2.0
