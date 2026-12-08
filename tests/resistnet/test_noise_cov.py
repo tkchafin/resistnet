@@ -27,10 +27,15 @@ def net():
 
 
 def _circuit(M, a, b):
-    """resistance between demes a and b of the migration-rate graph M"""
+    """resistance between demes a and b of the migration-rate graph M:
+    ground b and solve for the potential at a under a unit current (the
+    pseudo-inverse of the singular Laplacian is not reliable across
+    LAPACK builds)"""
     L = np.diag(M.sum(1)) - M
-    Lp = np.linalg.pinv(L)
-    return Lp[a, a] + Lp[b, b] - 2 * Lp[a, b]
+    keep = np.arange(len(L)) != b
+    x = np.linalg.solve(L[np.ix_(keep, keep)],
+                        (np.arange(len(L)) == a)[keep].astype(float))
+    return x[a - (a > b)]
 
 
 @pytest.mark.parametrize("ell", [2.0, 7.0])
