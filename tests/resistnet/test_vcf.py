@@ -132,6 +132,9 @@ def test_filter_vcf(site_coords, tmp_path):
     out = str(tmp_path / "x")
     gz, n = utils.filter_vcf(VCF, POPMAP, site_coords, out)
     assert os.path.exists(gz) and os.path.exists(gz + ".tbi")
+    # no stray copy from SNPio, in the output folder or the working one
+    assert not os.path.exists(f"{out}.filtered.nremover.vcf.gz")
+    assert not os.path.exists("x.filtered.nremover.vcf.gz")
     with pysam.VariantFile(gz) as fh:
         samples = set(fh.header.samples)
         nrec = sum(1 for _ in fh.fetch())

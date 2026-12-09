@@ -365,8 +365,21 @@ def filter_vcf(vcf, popmap, coords, out, max_missing_ind=0.9,
     f = f.filter_monomorphic()
     g2 = f.resolve()
     plain = f"{out}.filtered.vcf"
-    with contextlib.redirect_stderr(io.StringIO()):
-        g2.write_vcf(plain)
+    # SNPio (1.4.0) also bgzips a copy, <name>.nremover.vcf.gz, into the
+    # working directory: write from the output folder and remove that copy
+    odir = os.path.dirname(os.path.abspath(plain))
+    cwd = os.getcwd()
+    try:
+        os.chdir(odir)
+        with contextlib.redirect_stderr(io.StringIO()):
+            g2.write_vcf(os.path.abspath(os.path.join(cwd, plain)))
+    finally:
+        os.chdir(cwd)
+    stray = os.path.join(odir, os.path.basename(plain)[:-len(".vcf")]
+                         + ".nremover.vcf.gz")
+    for x in (stray, stray + ".tbi"):
+        if os.path.exists(x):
+            os.remove(x)
     gz = plain + ".gz"
     pysam.tabix_compress(plain, gz, force=True)
     pysam.tabix_index(gz, preset="vcf", force=True)
