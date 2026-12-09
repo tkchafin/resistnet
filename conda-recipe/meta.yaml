@@ -26,6 +26,7 @@ requirements:
   - pandas>2
   - matplotlib
   - scikit-learn
+  - snpio >=1.4.0
   - lightgbm
   - seaborn
   - plotly

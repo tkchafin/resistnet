@@ -11,10 +11,11 @@
     3. [Outputs](#outputs)
     4. [Optimisation Parameters](#opt_params)
     5. [The Standard Model](#standard)
-    6. [Directional Models (SAMC)](#samc)
-    7. [The Coalescent Model](#coalescent)
-    8. [Interactive Report](#html_report)
-    9. [Comparing the Two Models](#compare)
+    6. [Variable Selection Under the Network Likelihood](#selection)
+    7. [Directional Models (SAMC)](#samc)
+    8. [The Coalescent Model](#coalescent)
+    9. [Interactive Report](#html_report)
+    10. [Comparing the Two Models](#compare)
 3. [Tutorials](#tutorials)
     1. [Example Dataset](#example)
     2. [Utility Scripts](#scripts)
@@ -78,7 +79,11 @@ This will show the currently available options:
 usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [--vcf VCF] [--popmap POPMAP]
                        [--gendist {LINFST,FST,JOST,HARMD,CHORD,PDIST}]
-                       [--concat {none,loc,all}] [--seed SEED]
+                       [--concat {none,loc,all}]
+                       [--max_missing_ind MAX_MISSING_IND]
+                       [--max_missing_locus MAX_MISSING_LOCUS]
+                       [--max_missing_pop MAX_MISSING_POP] [--min_mac MIN_MAC]
+                       [--min_maf MIN_MAF] [--no_filter] [--seed SEED]
                        [--reachid_col REACHID_COL] [--length_col LENGTH_COL]
                        [-t PROCS] [-o OUT] [-O {SHP,GPKG,GDB}] [--gridSearch]
                        [--transFile TRANSFILE] [-v VARS] [-V VARFILE]
@@ -86,6 +91,9 @@ usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [-S NSTART] [-C NCAND] [-G GAMMA]
                        [-f {aic,loglik,r2m,delta}] [--fixWeight] [--fixShape]
                        [--max_shape MAX_SHAPE] [--min_weight MIN_WEIGHT]
+                       [--likelihood {locus,reach,mlpe}]
+                       [--select_thr SELECT_THR]
+                       [--locus_components LOCUS_COMPONENTS]
                        [--model {resistance,samc,coalescent,all,both}]
                        [--samc] [--sizes SIZES] [--ne NE]
                        [--infer_origin INFER_ORIGIN] [--max_resist MAX_RESIST]
@@ -127,6 +135,23 @@ options:
                         -C/--concat): none (each SNP a locus), loc (the SNPs
                         of each CHROM joined into one locus, e.g. RAD loci),
                         or all (default: none)
+  --max_missing_ind MAX_MISSING_IND
+                        With --vcf: drop individuals missing more than this
+                        proportion of the SNPs (1: off) (default: 0.9)
+  --max_missing_locus MAX_MISSING_LOCUS
+                        With --vcf: drop SNPs missing in more than this
+                        proportion of the individuals (1: off) (default: 0.8)
+  --max_missing_pop MAX_MISSING_POP
+                        With --vcf: drop SNPs missing in more than this
+                        proportion of the individuals of any site (1: off)
+                        (default: 1.0)
+  --min_mac MIN_MAC     With --vcf: drop SNPs with a minor allele count below
+                        this (2: singletons; 0: off) (default: 2)
+  --min_maf MIN_MAF     With --vcf: drop SNPs with a minor allele frequency
+                        below this (0: off; filtering that discards data costs
+                        power, see README) (default: 0.0)
+  --no_filter           With --vcf: use the VCF as it is (no SNPio filtering)
+                        (default: False)
   --seed SEED           Random number seed (default: None)
   --reachid_col REACHID_COL
                         Reach ID in geodatabase (default: HYRIV_ID)
@@ -174,6 +199,26 @@ options:
                         log-uniformly) (default: 15)
   --min_weight MIN_WEIGHT
                         Minimum weight parameter (default: 0.0)
+  --likelihood {locus,reach,mlpe}
+                        Resistance model: after the TPE search (scored by
+                        MLPE, as ResistanceGA), select the model's variables
+                        stepwise under a likelihood with the noise structure
+                        of a river network (pairs whose paths share reaches
+                        share their drift): locus (the noise covariance of the
+                        pairwise distances, measured from the per-locus data:
+                        --vcf or --locus_components; the default when they are
+                        given), reach (MLPE + reach effect only; the default
+                        with a distance matrix alone), or mlpe (no selection:
+                        the TPE search's models only, as ResistanceGA)
+                        (default: None)
+  --select_thr SELECT_THR
+                        AIC threshold per variable in the stepwise selection:
+                        a variable must improve the AIC by this much to enter
+                        and cost this much to leave (default: 6.0)
+  --locus_components LOCUS_COMPONENTS
+                        --likelihood locus: autoStreamTree's per-locus FST
+                        terms (<out>.locusComponents.npz from autoStreamTree
+                        --locus_components) (default: None)
   --model {resistance,samc,coalescent,all,both}
                         Model to fit: resistance (sums of reach resistances
                         along the paths between sites; default), samc (spatial
@@ -477,6 +522,48 @@ The standard model (`--model resistance`, the default) predicts genetic distance
 This is the formulation of [ResistanceGA](https://github.com/wpeterman/ResistanceGA) ([Peterman 2018](https://doi.org/10.1111/2041-210X.12984)), for reaches of different lengths. In ResistanceGA, each continuous surface is 1 + max x f(x), the surfaces are summed (and divided by their minimum), and the conductance between neighbouring cells is divided by the distance between them (`geoCorrection` in gdistance), so each step costs resistance x distance: resistances are per unit of distance. `ResistNet`'s resistance per km equals ResistanceGA's combined surface (up to a constant factor, which doesn't change the fit), with K - 1 and the weights in place of each surface's maximum (the tests check this against ResistanceGA's own functions, to 1e-12), and the AIC counts the same number of parameters (3 per variable). Distance is therefore always part of the model: K = 1 is the `distance_only` reference model (isolation by distance), and a large K means the variables dominate. How much of the resistance per km is due to distance and to each variable, averaged over the network's km (as ResistanceGA's `p.contribution`), is given in the `Contribution` column of `$out.bestModel.tsv` (with a `distance` row), and each model's AIC difference from distance alone in the Hall of Fame (`delta_aic_distance`). Because distance is already included, `LENGTH_KM` should not be used as a covariate.
 
 In earlier versions of `ResistNet`, each reach cost its composite value (rescaled to 0-1) whatever its length, so distance could only enter as a covariate (e.g. `LENGTH_KM`). Reaches can differ in length by more than an order of magnitude (0.4-13.6 km in the example data), so that formulation counts a short reach the same as a long one. It is no longer available: it fitted worse, and it is not ResistanceGA's formulation. On the example data, full searches (600 iterations x 8 chains, three seeds) found slightly better models per km (best AIC -458.7, median -451.5) than per reach (best -455.1, median -451.2; with `LENGTH_KM` among the candidates, best -452.4, median -450.0; it was never selected, per km or per reach). In simulations with the full search, AIC preferred per km in 9 of 12 datasets simulated per km (by a median of 4.5-10 AIC), and the two tied on data simulated per reach with `LENGTH_KM` as a covariate (within 3.7 AIC); only data simulated per reach with no distance at all favoured per reach (4 of 4, by 1.2-7.9).
+
+
+### Variable selection under the network likelihood <a name="selection"></a>
+
+The TPE search scores models by MLPE's AIC, as ResistanceGA does. On a river network that AIC overstates the evidence for extra variables: every pair of sites is joined by a single path, so pairs whose paths share reaches share those reaches' drift, and their genetic distances are correlated far beyond MLPE's site effects. MLPE counts that shared noise as independent evidence, and a spurious variable that happens to line up with it gains AIC. In a simulation study (two river networks, 34 sites, 1000 simulated loci, an exact coalescent simulator and RangeShifter), the TPE search's best model was exactly the true set of variables in 5 of 27 datasets with 1- or 2-variable truths, and held a variable not in the truth in 22. (On a landscape grid this matters less: there, many paths join two sites.)
+
+So, for the standard model, the TPE search is followed by a stepwise selection under a likelihood that includes the network's noise structure (`resistnet.network_likelihood`):
+
+y = b0 + b1 x + e, Var(e) = s<sup>2</sup> (S + tau ZZ' + eta A D A')
+
+with x the model's resistance distance (centred and scaled), ZZ' MLPE's site effect, A D A' a reach effect (A: the reaches on each pair's path; D: each reach's resistance under the model relative to the mean, so a reach adds drift in proportion to its resistance), and S the sampling covariance of the genetic distances. With S = I and eta = 0 it is MLPE. `--likelihood` chooses S:
+
+* `locus` (the default with `--vcf` or `--locus_components`): S measured from the data's own loci: each SNP's Weir & Cockerham F<sub>ST</sub> numerator and denominator per pair, jackknifed over blocks of linked SNPs (the SNPs of one VCF CHROM, e.g. a RAD locus) with shrinkage (`resistnet.noise_cov`). With `--vcf` these are computed here with `autoStreamTree` (>= 1.2.0), from the VCF after SNPio filtering (below); `--locus_components` reads `autoStreamTree`'s own `--locus_components` output (`<out>.locusComponents.npz`) instead.
+* `reach` (the default with a distance matrix alone, `-g`): S = I, MLPE plus the reach effect only. Without per-locus data the noise covariance cannot be measured; in the simulation study this likelihood added false variables more often than `locus` did.
+* `mlpe`: no selection; only the TPE search's models (ResistanceGA's procedure).
+
+With `--vcf`, the SNPs are first filtered with [SNPio](https://github.com/btmartin721/SNPio), and both the genetic distances and the per-locus terms come from the filtered VCF (`$out.filtered.vcf.gz`; SNPio's report in `$out_snpio_output`). In order: biallelic SNPs only; individuals missing more than `--max_missing_ind` of the SNPs (default 0.9); SNPs missing in more than `--max_missing_locus` of the individuals (0.8) or, when set below 1, in more than `--max_missing_pop` of the individuals of any site (off by default); SNPs with a minor allele count below `--min_mac` (2: singletons, which in real data are enriched for sequencing errors) or, when set, a minor allele frequency below `--min_maf` (off by default); monomorphic SNPs. `--no_filter` uses the VCF as it is. The defaults are light on purpose. In simulations (50 sites, 4-12 diploid individuals per site, RAD loci with missing data and allele dropout), filters that discard data cost power, and severe ones also let false variables in. From the same raw data (2200 RAD loci), the common thresholds (SNPs missing in at most 0.5 of the individuals and 0.75 of any site's, minor allele frequency 0.05) kept 815 loci, the defaults 1717. At the true 4-variable model, an average of 1.4 vs 2.8 of the 4 variables cost more than 6 AIC to drop. Neither had a false variable gaining 6. Stricter missing-data limits (0.5 per individual, 0.2 per SNP, 0.5 per site) kept 342 loci, and 2 of 20 datasets had a false variable gaining more than 6. The simulation's missing data are random apart from allele dropout. Real data may need stricter filtering for reasons it does not model (paralogs, low-coverage loci): filter those upstream, or raise the thresholds, at a cost in loci. All the SNPs of a CHROM are kept: S is jackknifed over CHROMs, which accounts for linkage within a RAD locus.
+
+The selection minimises AIC + `--select_thr` x (number of variables) (default 6): a variable must improve the AIC by at least 6 to enter and cost at least 6 to leave. Each candidate model is fitted directly (weights, shapes and K by bounded Powell from warm starts, transforms by coordinate search, tau and eta by maximum likelihood). The search has two stages, as validated: first at threshold 2 from two starts, the TPE search's best model and distance alone (backward and forward steps, swaps of each selected variable for its likely stand-ins, and a two-move check), keeping the end with the lower criterion; then, from that selection, at `--select_thr` (variables that cost less are dropped, and the search runs again). The low first threshold lets the search take small first steps, e.g. towards two variables that matter mostly together, which a search at 6 from distance alone would not take.
+
+Validation, by simulation with known truth (threshold 6; GDP and population, which the simulations cannot tell apart, scored as one variable):
+
+* **SNP data as from a RAD study.** 50 sites on the Black River network, 4-12 diploid individuals per site, 2200 RAD loci with missing data and allele dropout, filtered with the defaults (about 1700 loci and 3600 SNPs kept); 20 datasets. At the true model, no other variable gained 6 AIC in any dataset (largest gain 5.3). The true variables cost more than 6 to drop in 5 of 5 one-variable and 10 of 10 two-variable datasets. In the four-variable datasets (weights 0.4 to 0.1), 14 of 20 cleared 6: lake volume and population density always, GDP in 3 of 5, forest (weight 0.1) in 1 of 5. With the common thresholds (815 loci kept) that fell to 7 of 20, and with `reach` on those data to 4 of 20 (and 7 of 10 for two variables). The measured S did as well as or better than an S simulated under the true network.
+* **Earlier study.** Two river networks, 34 sites, 1000 simulated genealogies per dataset read without mutational noise (more informative than 1000 RAD loci). The selection found exactly the true variables in 27 of 27 datasets with 1- or 2-variable truths under `locus` and 25 of 27 under `reach`, against 5 of 27 for the TPE search's best model under MLPE.
+
+How much data: at 50 sites, one or two variables were found every time with 815 RAD loci (with 342, half the two-variable datasets lost a variable), but weak effects in a four-variable model were not all found even with 1700; in the earlier study, more sites helped more than more loci.
+
+Outputs (in the resistance model's folder):
+
+* `$out.selected.tsv`: the selected model, one row per variable (weight, transform, shape, and the AIC cost of dropping it), with its maximum resistance per km, AIC and likelihood;
+* `$out.selected.edgeResistance.tsv`: each reach's resistance under the selected model;
+* `$out.selection.json` and `$out.selection.log`: the search (both starts' paths and ends, every step's AIC changes, tau and eta, the shrinkage of S).
+
+The Hall of Fame, model-averaged outputs and the report remain those of the TPE search under MLPE. Selection is not run with `--fixWeight` or `--fixShape`, and applies to the standard model only (not yet to SAMC or the coalescent model). The selection adds about as much time as the TPE search (about an hour at 34 sites with 10 candidate variables).
+
+```
+  --likelihood {locus,reach,mlpe}
+  --select_thr SELECT_THR   (default: 6.0)
+  --locus_components LOCUS_COMPONENTS
+  --max_missing_ind 0.9 --max_missing_locus 0.8 [--max_missing_pop P]
+  --min_mac 2 [--min_maf F] [--no_filter]
+```
 
 
 ### Directional models (SAMC) <a name="samc"></a>

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import itertools
+import os
 import random
 from math import radians, cos, sin, asin, sqrt
 import networkx as nx
@@ -303,6 +304,88 @@ def read_points_table(pfile):
         raise ValueError(error_message)
 
     return points
+
+
+def filter_vcf(vcf, popmap, coords, out, max_missing_ind=0.9,
+               max_missing_locus=0.8, max_missing_pop=1.0, min_mac=2,
+               min_maf=0.0):
+    """
+    Filters a VCF with SNPio (NRemover2) before the genetic distances and
+    the per-locus terms are computed from it. The filters, in order:
+    biallelic SNPs; individuals missing more than max_missing_ind of the
+    SNPs; SNPs missing in more than max_missing_locus of the individuals,
+    or in more than max_missing_pop of the individuals of any site; minor
+    allele count below min_mac; minor allele frequency below min_maf;
+    monomorphic SNPs. A missing-data threshold of 1, or a min_mac / min_maf
+    of 0, turns a filter off. The defaults are light on purpose: in
+    simulations, filters that discard loci cost power and, when severe,
+    calibration. SNPs of one CHROM (e.g. a RAD locus) are all kept: the
+    noise covariance jackknifes over CHROMs, which handles their linkage.
+
+    Args:
+        vcf: Path to the VCF file.
+        popmap: Individual and site on each line (as vcf_distances()); only
+            the individuals of the sites in coords are kept.
+        coords: Path to the sites' coordinates table (as -c).
+        out: Output prefix: writes {out}.filtered.vcf.gz (+ .tbi),
+            {out}.filtered.popmap.txt and SNPio's report in {out}_snpio_output.
+
+    Returns:
+        tuple: the filtered VCF's path, and a dict of counts (snps_in, snps,
+        inds_in, inds).
+    """
+    # Imported here: SNPio and pysam are needed for VCF input only
+    import pysam
+    from snpio import NRemover2, VCFReader
+    from autostreamtree.functions import read_popmap
+    sites = list(read_points_table(coords)["sample"])
+    inds = {i: s for i, s in read_popmap(popmap).items() if s in sites}
+    with pysam.VariantFile(vcf) as fh:
+        invcf = set(fh.header.samples)
+    inds = {i: s for i, s in inds.items() if i in invcf}
+    pm = f"{out}.filtered.popmap.txt"
+    with open(pm, "w") as fh:
+        for i, s in inds.items():
+            fh.write(f"{i}\t{s}\n")
+    gd = VCFReader(filename=vcf, popmapfile=pm, force_popmap=True,
+                   prefix=f"{out}_snpio", show_plots=False, verbose=False,
+                   disable_progress_bar=True)
+    counts = dict(snps_in=int(gd.num_snps), inds_in=int(gd.num_inds))
+    f = NRemover2(gd).filter_biallelic()
+    if max_missing_ind < 1:
+        f = f.filter_missing_sample(max_missing_ind)
+    if max_missing_locus < 1:
+        f = f.filter_missing(max_missing_locus)
+    if max_missing_pop < 1:
+        f = f.filter_missing_pop(max_missing_pop)
+    if min_mac > 0:
+        f = f.filter_mac(min_mac)
+    if min_maf > 0:
+        f = f.filter_maf(min_maf)
+    f = f.filter_monomorphic()
+    g2 = f.resolve()
+    plain = f"{out}.filtered.vcf"
+    # SNPio (1.4.0) also bgzips a copy, <name>.nremover.vcf.gz, into the
+    # working directory: write from the output folder and remove that copy
+    odir = os.path.dirname(os.path.abspath(plain))
+    cwd = os.getcwd()
+    try:
+        os.chdir(odir)
+        with contextlib.redirect_stderr(io.StringIO()):
+            g2.write_vcf(os.path.abspath(os.path.join(cwd, plain)))
+    finally:
+        os.chdir(cwd)
+    stray = os.path.join(odir, os.path.basename(plain)[:-len(".vcf")]
+                         + ".nremover.vcf.gz")
+    for x in (stray, stray + ".tbi"):
+        if os.path.exists(x):
+            os.remove(x)
+    gz = plain + ".gz"
+    pysam.tabix_compress(plain, gz, force=True)
+    pysam.tabix_index(gz, preset="vcf", force=True)
+    os.remove(plain)
+    counts.update(snps=int(g2.num_snps), inds=int(g2.num_inds))
+    return gz, counts
 
 
 def vcf_distances(vcf, popmap, coords, out, dist="LINFST", concat="none"):

@@ -3,7 +3,7 @@ import resistnet.MLPE as mlpe
 import resistnet.CFPT as cfpt_samc
 
 
-def parsePairwise(points, inc_matrix, multi, gendist):
+def parsePairwise(points, inc_matrix, multi, gendist, edge=False):
     """
     Parse pairwise resistance calculations.
 
@@ -12,13 +12,18 @@ def parsePairwise(points, inc_matrix, multi, gendist):
         inc_matrix (numpy.ndarray): The incidence matrix.
         multi (pd.Series): List of edge resistances.
         gendist (float): The general distance.
+        edge (bool): Use MLPE with the edge (path) random effect
+                     (MLPE.MLPE_edge) instead of MLPE.
 
     Returns:
         tuple: A tuple containing the effective resistance matrix (r) and the
                result (res).
     """
     r = effectiveResistanceMatrix(points, inc_matrix, multi)
-    res = mlpe.MLPE(gendist, r, scale=True)
+    if edge:
+        res = mlpe.MLPE_edge(gendist, r, inc_matrix, multi, scale=True)
+    else:
+        res = mlpe.MLPE(gendist, r, scale=True)
 
     return r, res
 

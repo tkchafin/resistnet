@@ -32,6 +32,8 @@ setup(
         "hyperopt",
         "deap",
         "scipy",
+        "scikit-learn",
+        "snpio>=1.4.0",
         "autostreamtree"
     ],
     include_package_data=True,

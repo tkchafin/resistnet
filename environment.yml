@@ -29,6 +29,8 @@ dependencies:
   # River network functions and the VCF input (--vcf) come from
   # autoStreamTree >= 1.2.0 (autostreamtree.network,
   # autostreamtree.functions.population_distances); installed from its
-  # GitHub release; pip also updates mantel (>= 2.2.1, for numpy 2) from PyPI
+  # GitHub release; pip also updates mantel (>= 2.2.1, for numpy 2) from PyPI.
+  # SNPio filters the --vcf input.
   - pip:
     - git+https://github.com/tkchafin/autostreamtree@1.2.0
+    - snpio>=1.4.0

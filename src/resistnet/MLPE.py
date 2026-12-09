@@ -174,3 +174,112 @@ def MLPE(Y, X, scale=True):
 #     # var_random = result.cov_re.iloc[0, 0]
 #     # var_residual = result.scale
 #     # marginal_r2 = var_fixed / (var_fixed + var_random + var_residual)
+
+
+def _edge_parts(y, X, Z, A, e):
+    """Cross-products for gls_edge (U = [Z, A diag(sqrt(e / mean e))])."""
+    d = np.sqrt(np.asarray(e, float) / np.mean(e))
+    U = np.column_stack((Z, A * d[None, :]))
+    return dict(G=U.T @ U, UX=U.T @ X, Uy=U.T @ y, XX=X.T @ X, Xy=X.T @ y,
+                yy=float(y @ y), nz=Z.shape[1], n=len(y), p=X.shape[1])
+
+
+def gls_edge(parts, tau, eta):
+    """
+    GLS fit with population and edge (path) random effects:
+    Var(y) = s2 (I + tau Z Z' + eta A D A'), D = diag(e / mean e), by the
+    Woodbury identity on the (pops + edges) square matrix. With eta = 0 this
+    is MLPE's structure (tau = rho / (1 - 2 rho)) and gives the same
+    log-likelihood as gls_mlpe.
+
+    Returns:
+        tuple: (beta, ssr, llf)
+    """
+    nz = parts["nz"]
+    m = parts["G"].shape[0]
+    s = np.empty(m)
+    s[:nz] = np.sqrt(tau)
+    s[nz:] = np.sqrt(eta)
+    C = np.eye(m) + s[:, None] * parts["G"] * s[None, :]
+    L = np.linalg.cholesky(C)
+    WX = np.linalg.solve(L, s[:, None] * parts["UX"])
+    Wy = np.linalg.solve(L, s * parts["Uy"])
+    XMX = parts["XX"] - WX.T @ WX
+    XMy = parts["Xy"] - WX.T @ Wy
+    yMy = parts["yy"] - Wy @ Wy
+    beta = np.linalg.solve(XMX, XMy)
+    ssr = float(yMy - beta @ XMy)
+    n = parts["n"]
+    logdet = 2.0 * np.log(np.diag(L)).sum()
+    llf = -0.5 * n * (np.log(ssr) + 1 + np.log(2 * np.pi / n)) - 0.5 * logdet
+    return beta, ssr, llf
+
+
+def _fit_edge(parts):
+    """ML over log tau, log eta (L-BFGS-B, two starts)."""
+    def nll(th):
+        try:
+            return -gls_edge(parts, np.exp(th[0]), np.exp(th[1]))[2]
+        except np.linalg.LinAlgError:
+            return 1e12
+    bounds = [(np.log(1e-8), np.log(1e4)), (np.log(1e-8), np.log(1e4))]
+    best = None
+    for th0 in ((np.log(0.1), np.log(1e-3)), (np.log(0.1), np.log(0.1))):
+        o = minimize(nll, np.asarray(th0), method="L-BFGS-B", bounds=bounds)
+        if best is None or o.fun < best.fun:
+            best = o
+    tau, eta = np.exp(best.x)
+    beta, ssr, llf = gls_edge(parts, tau, eta)
+    return beta, ssr, llf, tau, eta
+
+
+def MLPE_edge(Y, X, inc, edge_res, scale=True):
+    """
+    MLPE with an edge (path) random effect (2026-12-04, review/
+    INVESTIGATION.md): pairwise genetic distance accumulates noise along the
+    river path between two sites, so pairs that share reaches have
+    correlated residuals. MLPE's residuals are independent apart from the
+    population effects, which overstates the evidence for extra variables
+    (its AIC picked extras even on data simulated exactly under the model).
+    Here each reach adds a random deviation with variance proportional to its
+    resistance in the model being evaluated (s2 eta e / mean e), summed over
+    the reaches on the path (inc: pairs x edges, rows in the pair order of
+    the upper triangle, as effectiveResistanceMatrix).
+
+    Same outputs as MLPE(); AIC counts three variance parameters (s2, tau,
+    eta) and the two fixed effects.
+    """
+    Yn = np.asarray(Y, float)
+    Xn = np.asarray(X, float)
+    n_pop = Xn.shape[0]
+    iu = np.triu_indices(n_pop, 1)
+    y = Yn[iu]
+    x = Xn[iu]
+    if scale:
+        x = (x - np.mean(x)) / np.std(x)
+    A = np.asarray(inc, float)
+    npair = len(y)
+    Z = np.zeros((npair, n_pop))
+    Z[np.arange(npair), iu[0]] = 1
+    Z[np.arange(npair), iu[1]] = 1
+    X_full = np.column_stack((np.ones_like(x), x))
+    beta, ssr, loglik, tau, eta = _fit_edge(
+        _edge_parts(y, X_full, Z, A, edge_res))
+    X_null = np.ones((npair, 1))
+    _, _, loglik_null, _, _ = _fit_edge(
+        _edge_parts(y, X_null, Z, A, edge_res))
+    s2 = ssr / npair
+    var_fixed = np.var(X_full @ beta, ddof=1)
+    d = np.asarray(edge_res, float) / np.mean(edge_res)
+    var_edge = eta * s2 * float(np.mean(A @ d))
+    marginal_r2 = var_fixed / (var_fixed + 2 * tau * s2 + s2 + var_edge)
+    aic = 2 * (X_full.shape[1] + 3) - 2 * loglik
+    aic_null = 2 * (X_null.shape[1] + 3) - 2 * loglik_null
+    return pd.DataFrame({
+        "loglik": [loglik],
+        "r2m": [marginal_r2],
+        "aic": [-aic],
+        "delta_aic_null": [aic_null - aic],
+        "loglik_null": [loglik_null],
+        "aic_null": [-aic_null]
+    })

@@ -1,0 +1,546 @@
+"""
+Stepwise selection of a resistance model's variables under the network
+likelihood (network_likelihood).
+
+A model is a set of variables, each with a weight, transform and shape, and
+the maximum resistance K. Selection minimises the criterion
+
+    AIC + thr x (number of variables)
+
+so a variable must improve the AIC by at least thr to enter and cost at
+least thr to leave (thr 6 by default: with ten or so candidate variables,
+the best spurious one gains 4 to 6 AIC by chance in about one dataset in
+eight, even under a calibrated likelihood; in the simulation study true
+variables cost 20 to 120 to drop).
+
+Each candidate model is fitted directly: log weights, log shapes and log K
+by bounded Powell from warm starts (a drop from the current model without
+the variable, an add from the current model plus the new variable at each
+transform, screened on its own parameters, the best two then polished in
+full), with the variance parameters (tau, eta) alternated with the surface's;
+transforms are re-chosen by coordinate search after every accepted step.
+The search runs from two starts, the TPE search's best model and distance
+alone, and keeps the end with the lower criterion. Each run is backward and
+forward steps until neither applies, then swaps (each selected variable
+replaced by one of its likely stand-ins), then a two-move check (a variable
+dropped and another swapped together: a stand-in can be held in place by an
+extra variable when neither move helps alone).
+"""
+import json
+import time
+
+import numpy as np
+from scipy.optimize import minimize
+
+TRANS = range(9)
+LW = (np.log(1e-3), 0.0)            # log weight
+LS = (0.0, np.log(15.0))            # log shape
+LK = (np.log(1.0001), np.log(1000.0))   # log K (upper: the network's
+#                                         max_resist)
+EPS = 0.1   # an accepted move must lower the criterion by at least this
+NREF = 3    # candidates whose transforms are re-searched before a decision
+LA = 2.0    # two-move check for variables whose drop costs < thr + LA
+
+
+class Model:
+    def __init__(self, spec, K, aic):
+        self.spec = {v: tuple(x) for v, x in spec.items()}
+        self.K, self.aic = float(K), float(aic)
+
+    def vars(self):
+        return tuple(sorted(self.spec))
+
+    def dump(self):
+        return dict(vars=list(self.vars()), aic=round(self.aic, 3),
+                    K=round(self.K, 3),
+                    spec={v: [round(x[0], 4), int(x[1]), round(x[2], 3)]
+                          for v, x in self.spec.items()})
+
+
+def _quiet(s):
+    return None
+
+
+def polish(sc, spec, K, free=None, maxfev=3000):
+    """Bounded Powell over log weights, log shapes (of free variables,
+    default all) and log K, transforms fixed, alternating with the variance
+    parameters. Returns the best Model (full score)."""
+    vs = sorted(spec)
+    if not vs:
+        return Model({}, 1.0, sc.aic({}, 1.0, full=True))
+    fv = vs if free is None else list(free)
+    useW = len(vs) > 1
+    x0, bnd = [], []
+    for v in fv:
+        w, t, s = spec[v]
+        if useW:
+            x0.append(np.clip(np.log(max(w, 1e-3)), *LW))
+            bnd.append(LW)
+        x0.append(np.clip(np.log(max(s, 1.0)), *LS))
+        bnd.append(LS)
+    fitK = getattr(sc, "fixK", None) is None
+    if fitK:
+        lk = (LK[0], np.log(max(getattr(sc, "maxK", 1000.0), 1.001)))
+        x0.append(np.clip(np.log(max(K, 1.0001)), *lk))
+        bnd.append(lk)
+
+    def unpack(x):
+        sp = dict(spec)
+        i = 0
+        for v in fv:
+            w, t, s = spec[v]
+            if useW:
+                w = float(np.exp(x[i]))
+                i += 1
+            s = float(np.exp(x[i]))
+            i += 1
+            sp[v] = (w, t, s)
+        mx = max(sp[v][0] for v in sp) if useW else 1.0
+        sp = {v: ((x_[0] / mx) if useW else 1.0, x_[1], x_[2])
+              for v, x_ in sp.items()}
+        return sp, (float(np.exp(x[-1])) if fitK else float(K))
+
+    def f(x):
+        return sc.aic(*unpack(x))
+    x = np.asarray(x0, float)
+    a = sc.aic(*unpack(x), full=True)
+    for _ in range(4):
+        sc.fixed = sc.th.copy()
+        try:
+            o = minimize(f, x, method="Powell", bounds=bnd,
+                         options=dict(xtol=1e-3, ftol=1e-5, maxfev=maxfev))
+        finally:
+            sc.fixed = None
+        a1 = sc.aic(*unpack(o.x), full=True)
+        if a1 < a - 1e-6:
+            x, gain, a = o.x, a - a1, a1
+            if gain < 0.01:
+                break
+        else:
+            break
+    sp, k = unpack(x)
+    return Model(sp, k, a)
+
+
+def tsearch(sc, m, log=_quiet):
+    """Coordinate search over each variable's transform."""
+    improved = True
+    while improved and m.spec:
+        improved = False
+        for v in sorted(m.spec):
+            best = m
+            for t in TRANS:
+                if t == m.spec[v][1]:
+                    continue
+                for s0 in (1.5, 6.0):
+                    sp = dict(m.spec)
+                    sp[v] = (m.spec[v][0], t, s0)
+                    c = polish(sc, sp, m.K, free=[v], maxfev=400)
+                    if c.aic < best.aic - 1e-6:
+                        best = c
+            if best is not m:
+                best = polish(sc, best.spec, best.K)
+                if best.aic < m.aic - 1e-3:
+                    log(f"  transform {v}: {m.spec[v][1]} -> "
+                        f"{best.spec[v][1]}  AIC {best.aic - m.aic:+.2f}")
+                    m = best
+                    improved = True
+    return m
+
+
+def add_var(sc, m, v):
+    """Best model m + v: each transform screened (v's weight, shape and
+    K), the two best polished in full."""
+    w0 = 0.2 * (max(x[0] for x in m.spec.values()) if m.spec else 1.0)
+    cands = []
+    for t in TRANS:
+        for s0 in (1.5, 6.0):
+            sp = dict(m.spec)
+            sp[v] = (w0, t, s0)
+            K0 = m.K if m.spec else 10.0
+            cands.append(polish(sc, sp, K0, free=[v], maxfev=400))
+    cands.sort(key=lambda c: c.aic)
+    best = None
+    for c in cands[:2]:
+        p = polish(sc, c.spec, c.K)
+        if best is None or p.aic < best.aic:
+            best = p
+    return best
+
+
+def criterion(m, thr):
+    return m.aic + thr * len(m.spec)
+
+
+def refine(sc, res, n, cache):
+    """Re-search all transforms of the n best candidate models (by AIC)
+    before a step is decided: a candidate that needs an existing variable's
+    transform changed is otherwise undervalued."""
+    for v in sorted(res, key=lambda u: res[u].aic)[:n]:
+        r = tsearch(sc, res[v])
+        if r.aic < res[v].aic:
+            res[v] = r
+        k = res[v].vars()
+        if k not in cache or res[v].aic < cache[k].aic:
+            cache[k] = res[v]
+    return res
+
+
+def stepwise(sc, m, V, thr, log, cache, runners):
+    """Greedy minimisation of AIC + thr per variable: backward (the best
+    drop, if it raises the AIC by less than thr) then forward (the best
+    add, if it lowers the AIC by more than thr) until neither applies.
+    Returns the model, the path and the last forward screen ({variable:
+    model with it added}); runners[v] = the 2 runners-up when v was
+    added."""
+    path = [dict(step="start", **m.dump())]
+    last = {}
+    while True:
+        moved = False
+        if m.spec:
+            res = {}
+            for v in sorted(m.spec):
+                sp = {u: x for u, x in m.spec.items() if u != v}
+                key = tuple(sorted(sp))
+                r = polish(sc, sp, m.K)
+                if key in cache and cache[key].aic < r.aic:
+                    r = cache[key]
+                cache[key] = r
+                res[v] = r
+            res = refine(sc, res, 2, cache)
+            v = min(res, key=lambda u: res[u].aic)
+            d = res[v].aic - m.aic
+            others = {u: round(res[u].aic - m.aic, 2) for u in res if u != v}
+            path.append(dict(step="-", var=v, delta=round(d, 2),
+                             others=others))
+            if d < thr - EPS:
+                log(f"-{v}: AIC {d:+.2f} dropped (others {others})")
+                m = tsearch(sc, res[v], log)
+                path.append(dict(step="now", **m.dump()))
+                continue
+            log(f"-{v}: AIC {d:+.2f} kept (others {others})")
+        res = {}
+        for v in V:
+            if v in m.spec:
+                continue
+            key = tuple(sorted(list(m.spec) + [v]))
+            r = add_var(sc, m, v)
+            if key in cache and cache[key].aic < r.aic:
+                r = cache[key]
+            cache[key] = r
+            res[v] = r
+        res = refine(sc, res, NREF, cache)
+        last = res
+        if res:
+            v = min(res, key=lambda u: res[u].aic)
+            d = res[v].aic - m.aic
+            others = {u: round(res[u].aic - m.aic, 2) for u in res if u != v}
+            path.append(dict(step="+", var=v, delta=round(d, 2),
+                             others=others))
+            if d < -thr - EPS:
+                log(f"+{v}: AIC {d:+.2f} added (others {others})")
+                runners[v] = sorted(others, key=others.get)[:2]
+                m = tsearch(sc, res[v], log)
+                path.append(dict(step="now", **m.dump()))
+                moved = True
+            else:
+                log(f"+{v}: AIC {d:+.2f} not added (others {others})")
+        if not moved:
+            return m, path, last
+
+
+def lookahead(sc, m, V, thr, log, cache, corr):
+    """Two-move check at the end of a search: for each variable whose drop
+    costs less than thr + LA, drop it, then try each remaining variable's 2
+    most correlated replacements; the best such model is returned if it
+    lowers the criterion by at least EPS (a stand-in held in place by an
+    extra variable)."""
+    if len(m.spec) < 2:
+        return None
+    cur = criterion(m, thr)
+    best = None
+    for v in sorted(m.spec):
+        sp = {x: y for x, y in m.spec.items() if x != v}
+        key = tuple(sorted(sp))
+        b = cache.get(key) or polish(sc, sp, m.K)
+        cache.setdefault(key, b)
+        if b.aic - m.aic >= thr + LA:
+            continue
+        cands = {}
+        for u in sorted(b.spec):
+            out = [w for w in V if w not in b.spec and w != v]
+            for w in sorted(out, key=lambda w: -abs(corr.loc[u, w]))[:2]:
+                sp2 = {x: y for x, y in b.spec.items() if x != u}
+                k2 = tuple(sorted(sp2))
+                base = cache.get(k2) or polish(sc, sp2, b.K)
+                cache.setdefault(k2, base)
+                cands[(u, w)] = add_var(sc, base, w)
+        if not cands:
+            continue
+        cands = refine(sc, cands, 2, cache)
+        (u, w), c = min(cands.items(), key=lambda kv: kv[1].aic)
+        log(f"two-move check: -{v} (cost {b.aic - m.aic:+.2f}), -{u} +{w}: "
+            f"criterion {criterion(c, thr) - cur:+.2f}")
+        if criterion(c, thr) < cur - EPS and (
+                best is None or criterion(c, thr) < criterion(best, thr)):
+            best = c
+    if best is not None:
+        log(f"two-move check taken: {list(best.vars())} AIC {best.aic:.2f}")
+    return best
+
+
+def search(sc, m, V, thr, log, cache, corr):
+    """stepwise(), then swaps: each selected variable u replaced by each of
+    its candidates (the 2 variables most correlated with it over the
+    reaches, the 2 runners-up when it was added, the 2 best of the last
+    forward screen), from the model without u; the best swap is taken if it
+    lowers the AIC by more than 0.5 and the stepwise search resumes; then
+    the two-move check. Every accepted move lowers the criterion, so the
+    search ends."""
+    path = []
+    runners = {}
+    while True:
+        m, p, last = stepwise(sc, m, V, thr, log, cache, runners)
+        path += p
+        if not m.spec:
+            return m, path
+        top = sorted(last, key=lambda v: last[v].aic)[:2]
+        sw = {}
+        for u in sorted(m.spec):
+            out = [v for v in V if v not in m.spec]
+            cor = sorted(out, key=lambda v: -abs(corr.loc[u, v]))[:2]
+            cands = list(dict.fromkeys(cor + runners.get(u, []) + top))
+            cands = [v for v in cands if v in out]
+            sp = {x: y for x, y in m.spec.items() if x != u}
+            key = tuple(sorted(sp))
+            base = cache.get(key) or polish(sc, sp, m.K)
+            for v in cands:
+                c = add_var(sc, base, v)
+                k2 = c.vars()
+                if k2 in cache and cache[k2].aic < c.aic:
+                    c = cache[k2]
+                cache[k2] = c
+                sw[(u, v)] = c
+        if not sw:
+            return m, path
+        sw = refine(sc, sw, NREF, cache)
+        path.append(dict(step="swaps", base=list(m.vars()),
+                         all={f"{a}->{b}": round(sw[(a, b)].aic - m.aic, 2)
+                              for (a, b) in sorted(sw)}))
+        u, v = min(sw, key=lambda x: sw[x].aic)
+        c = sw[(u, v)]
+        d = c.aic - m.aic
+        path.append(dict(step="swap", out=u, inn=v, delta=round(d, 2)))
+        if d < -0.5:
+            log(f"swap -{u} +{v}: AIC {d:+.2f} taken")
+            m = tsearch(sc, c, log)
+            path.append(dict(step="now", **m.dump()))
+            continue
+        log(f"swap -{u} +{v}: AIC {d:+.2f} not taken")
+        c = lookahead(sc, m, V, thr, log, cache, corr)
+        if c is not None:
+            path.append(dict(step="lookahead", **c.dump()))
+            m = tsearch(sc, c, log)
+            continue
+        return m, path
+
+
+THR0 = 2.0  # the first stage's threshold
+LADDER = ()  # intermediate thresholds between THR0 and the final one
+#              (none: the study's validated selections went from 2 to 6)
+
+
+def rethreshold(sc, m, V, thr, log, corr):
+    """
+    From a selection made at a lower threshold, the selection at thr:
+    drop the weakest variable while dropping it raises the AIC by less than
+    thr; after any drop, search() at thr (steps, swaps, the two-move
+    check); without a drop, only the two-move check (the lower threshold's
+    end admitted no add at its own threshold, so none at thr).
+    """
+    cache = {}
+    path = []
+    m = polish(sc, m.spec, m.K) if m.spec else m
+    dropped = False
+    while m.spec:
+        res = {v: polish(sc, {u: x for u, x in m.spec.items() if u != v},
+                         m.K) for v in sorted(m.spec)}
+        res = refine(sc, res, 2, cache)
+        v = min(res, key=lambda u: res[u].aic)
+        d = res[v].aic - m.aic
+        path.append(dict(step="-", var=v, delta=round(d, 2)))
+        if d < thr - EPS:
+            log(f"-{v}: AIC {d:+.2f} dropped")
+            m = tsearch(sc, res[v], log)
+            dropped = True
+            continue
+        log(f"-{v}: AIC {d:+.2f} kept")
+        break
+    if dropped:
+        m, p = search(sc, m, V, thr, log, cache, corr)
+        path += p
+    else:
+        c = lookahead(sc, m, V, thr, log, cache, corr)
+        if c is not None:
+            m, p = search(sc, tsearch(sc, c, log), V, thr, log, cache, corr)
+            path += [dict(step="lookahead", **c.dump())] + p
+    return m, path
+
+
+def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
+    """
+    Stepwise selection in two stages (as validated in the simulation
+    study): at threshold THR0 (2) from two starts, the given model (e.g.
+    the TPE search's best) and distance alone, the end with the lower
+    criterion kept; then re-thresholded (rethreshold()) at thr.
+    The low first threshold lets a forward search take a first small step
+    (e.g. one of two variables that matter mostly together), which a search
+    at 6 from distance alone would not take.
+
+    Args:
+        sc: a network_likelihood scorer.
+        start_spec (dict): {variable: (weight, transform, shape)}.
+        start_K (float): its maximum resistance.
+        variables (list, optional): candidate variables (default all of the
+            network's).
+        thr (float): AIC threshold per variable of the selection.
+        log (callable): progress messages.
+
+    Returns:
+        dict: selected Model ("model"), both first-stage ends, the paths,
+              each stage's selection and the drop cost of each selected
+              variable.
+    """
+    V = list(variables) if variables is not None else list(sc.cols)
+    t0 = time.time()
+
+    def lg(s):
+        log(f"[{time.time() - t0:6.0f}s] {s}")
+    cache = {}
+    corr = sc.net._predictors[V].corr(method="spearman")
+    thr0 = min(THR0, thr)
+    ends, paths = {}, {}
+    starts = []
+    if start_spec:
+        lg(f"start: TPE search's best {sorted(start_spec)} K {start_K:.1f}")
+        mA = tsearch(sc, polish(sc, start_spec, start_K), lg)
+        lg(f"  refitted AIC {mA.aic:.2f}")
+        starts.append(("tpe_best", mA))
+    m0 = polish(sc, {}, 1.0)
+    lg(f"start: distance alone, AIC {m0.aic:.2f}")
+    starts.append(("distance", m0))
+    lg(f"== threshold {thr0:g}")
+    for name, m in starts:
+        ends[name], paths[name] = search(sc, m, V, thr0, lg, cache, corr)
+        lg(f"end ({name}): {list(ends[name].vars()) or 'distance'} AIC "
+           f"{ends[name].aic:.2f} criterion "
+           f"{criterion(ends[name], thr0):.2f}")
+    k = min(ends, key=lambda x: criterion(ends[x], thr0))
+    m = ends[k]
+    stages = {f"{thr0:g}": m.dump()}
+    for t in [x for x in LADDER if thr0 < x < thr] + (
+            [thr] if thr > thr0 else []):
+        lg(f"== threshold {t:g}")
+        m, p = rethreshold(sc, m, V, t, lg, corr)
+        paths[f"threshold_{t:g}"] = p
+        stages[f"{t:g}"] = m.dump()
+        lg(f"threshold {t:g}: {list(m.vars()) or 'distance'} AIC "
+           f"{m.aic:.2f}")
+    # the final model's fit (variance parameters) and each variable's cost
+    m = Model(m.spec, m.K, sc.aic(m.spec, m.K, full=True))
+    vp = sc.variance_parameters()
+    drops = {}
+    for v in sorted(m.spec):
+        key = tuple(sorted(u for u in m.spec if u != v))
+        d = cache.get(key) or polish(
+            sc, {u: x for u, x in m.spec.items() if u != v}, m.K)
+        drops[v] = round(d.aic - m.aic, 2)
+    lg(f"selected: {list(m.vars()) or 'distance alone'} AIC {m.aic:.2f}; "
+       f"AIC cost of dropping each: {drops}")
+    return dict(model=m, from_start=k, drop_costs=drops, thr=thr,
+                variance=vp, ends={x: ends[x].dump() for x in ends},
+                stages=stages, paths=paths, evaluations=sc.nev,
+                seconds=round(time.time() - t0))
+
+
+def write_selection(res, info, prefix, net, sc):
+    """
+    <prefix>.selection.json (everything), <prefix>.selected.tsv (the
+    selected model: one row per variable) and
+    <prefix>.selected.edgeResistance.tsv (each reach's resistance under the
+    selected model).
+    """
+    import pandas as pd
+    m = res["model"]
+    out = dict(info, selected=list(m.vars()), aic=round(m.aic, 3),
+               thr=res["thr"], from_start=res["from_start"],
+               drop_costs=res["drop_costs"], variance=res["variance"],
+               model=m.dump(), ends=res["ends"], stages=res["stages"],
+               paths=res["paths"],
+               evaluations=res["evaluations"], seconds=res["seconds"])
+    with open(f"{prefix}.selection.json", "w") as fh:
+        json.dump(out, fh, indent=1)
+    rows = [dict(variable=v, weight=x[0], transform=int(x[1]), shape=x[2],
+                 drop_cost=res["drop_costs"][v])
+            for v, x in sorted(m.spec.items())]
+    tab = pd.DataFrame(rows, columns=["variable", "weight", "transform",
+                                      "shape", "drop_cost"])
+    tab["max_resistance"] = m.K
+    tab["aic"] = m.aic
+    tab["likelihood"] = info.get("likelihood")
+    tab.to_csv(f"{prefix}.selected.tsv", sep="\t", index=False)
+    e = sc.resistances(m.spec, m.K)
+    pd.DataFrame({net.reachid_col: list(net._predictors.index),
+                  "resistance": e}).to_csv(
+        f"{prefix}.selected.edgeResistance.tsv", sep="\t", index=False)
+
+
+def start_model(hof_file, cols):
+    """The best model of a Hall of Fame table: ({variable: (w, t, s)}, K)"""
+    import pandas as pd
+    r0 = pd.read_csv(hof_file, sep="\t").iloc[0]
+    spec = {v: (float(r0[f"{v}_weight"]), int(float(r0[f"{v}_trans"])),
+                float(r0[f"{v}_shape"]))
+            for v in cols if v in r0.index and str(r0[v]) in ("1", "1.0")}
+    try:
+        K = float(r0["max_resistance"])
+    except (KeyError, TypeError, ValueError):
+        K = 100.0
+    return spec, K
+
+
+def run_selection(net, prefix, likelihood="locus", thr=6.0,
+                  components=None, verbose=True):
+    """
+    Stepwise selection after a TPE search of the resistance model: from
+    the search's best model (<prefix>.HallOfFame.tsv) and from distance
+    alone, under the chosen network likelihood; writes
+    <prefix>.selection.json / .selection.log, <prefix>.selected.tsv and
+    <prefix>.selected.edgeResistance.tsv.
+
+    Returns:
+        dict: select()'s result, or None if selection does not apply.
+    """
+    from resistnet.network_likelihood import make_scorer
+    if getattr(net, "fixWeight", False) or getattr(net, "fixShape", False):
+        print("Stepwise selection fits weights and shapes, so it is not run "
+              "with --fixWeight or --fixShape.", flush=True)
+        return None
+    logf = open(f"{prefix}.selection.log", "w")
+
+    def log(s):
+        logf.write(s + "\n")
+        logf.flush()
+        if verbose:
+            print(s, flush=True)
+    try:
+        sc, info = make_scorer(net, likelihood, components=components,
+                               verbose=verbose)
+        log(f"Stepwise selection, likelihood {likelihood}, threshold "
+            f"{thr:g} AIC per variable")
+        spec0, K0 = start_model(f"{prefix}.HallOfFame.tsv", sc.cols)
+        res = select(sc, spec0, K0, thr=thr, log=log)
+        write_selection(res, info, prefix, net, sc)
+    finally:
+        logf.close()
+    return res
