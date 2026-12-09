@@ -141,6 +141,11 @@ def test_filter_vcf(site_coords, tmp_path):
     _, n2 = utils.filter_vcf(VCF, POPMAP, site_coords, str(tmp_path / "y"),
                              min_maf=0.2)
     assert n2["snps"] < n["snps"]
+    # every filter off but the biallelic / monomorphic checks: no fewer
+    _, n3 = utils.filter_vcf(VCF, POPMAP, site_coords, str(tmp_path / "z"),
+                             max_missing_ind=1, max_missing_locus=1,
+                             min_mac=0)
+    assert n3["snps"] >= n["snps"]
     mat = pd.read_csv(utils.vcf_distances(gz, POPMAP, site_coords, out),
                       sep="\t", index_col=0)
     assert list(mat.index) == SITES

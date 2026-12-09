@@ -306,19 +306,21 @@ def read_points_table(pfile):
     return points
 
 
-def filter_vcf(vcf, popmap, coords, out, max_missing_ind=0.75,
-               max_missing_locus=0.5, max_missing_pop=0.75, min_maf=0.05,
-               min_mac=0, one_snp_per_locus=False):
+def filter_vcf(vcf, popmap, coords, out, max_missing_ind=0.9,
+               max_missing_locus=0.8, max_missing_pop=1.0, min_mac=2,
+               min_maf=0.0):
     """
     Filters a VCF with SNPio (NRemover2) before the genetic distances and
     the per-locus terms are computed from it. The filters, in order:
     biallelic SNPs; individuals missing more than max_missing_ind of the
     SNPs; SNPs missing in more than max_missing_locus of the individuals,
     or in more than max_missing_pop of the individuals of any site; minor
-    allele frequency below min_maf (or, if min_mac > 0, minor allele count
-    below min_mac); monomorphic SNPs; optionally one random SNP per CHROM
-    (e.g. RAD locus). A threshold of 1 (or a min_maf of 0) turns a filter
-    off.
+    allele count below min_mac; minor allele frequency below min_maf;
+    monomorphic SNPs. A missing-data threshold of 1, or a min_mac / min_maf
+    of 0, turns a filter off. The defaults are light on purpose: in
+    simulations, filters that discard loci cost power and, when severe,
+    calibration. SNPs of one CHROM (e.g. a RAD locus) are all kept: the
+    noise covariance jackknifes over CHROMs, which handles their linkage.
 
     Args:
         vcf: Path to the VCF file.
@@ -358,11 +360,9 @@ def filter_vcf(vcf, popmap, coords, out, max_missing_ind=0.75,
         f = f.filter_missing_pop(max_missing_pop)
     if min_mac > 0:
         f = f.filter_mac(min_mac)
-    elif min_maf > 0:
+    if min_maf > 0:
         f = f.filter_maf(min_maf)
     f = f.filter_monomorphic()
-    if one_snp_per_locus:
-        f = f.filter_linked()
     g2 = f.resolve()
     plain = f"{out}.filtered.vcf"
     with contextlib.redirect_stderr(io.StringIO()):

@@ -68,33 +68,30 @@ class parseArgs:
         )
         # SNP filtering of --vcf (SNPio) before distances and per-locus terms
         parser.add_argument(
-            '--max_missing_ind', type=float, default=0.75,
+            '--max_missing_ind', type=float, default=0.9,
             help='With --vcf: drop individuals missing more than this '
                  'proportion of the SNPs (1: off)'
         )
         parser.add_argument(
-            '--max_missing_locus', type=float, default=0.5,
+            '--max_missing_locus', type=float, default=0.8,
             help='With --vcf: drop SNPs missing in more than this proportion '
                  'of the individuals (1: off)'
         )
         parser.add_argument(
-            '--max_missing_pop', type=float, default=0.75,
+            '--max_missing_pop', type=float, default=1.0,
             help='With --vcf: drop SNPs missing in more than this proportion '
                  'of the individuals of any site (1: off)'
         )
         parser.add_argument(
-            '--min_maf', type=float, default=0.05,
-            help='With --vcf: drop SNPs with a minor allele frequency below '
-                 'this (0: off)'
-        )
-        parser.add_argument(
-            '--min_mac', type=int, default=0,
+            '--min_mac', type=int, default=2,
             help='With --vcf: drop SNPs with a minor allele count below this '
-                 '(used instead of --min_maf when > 0)'
+                 '(2: singletons; 0: off)'
         )
         parser.add_argument(
-            '--one_snp_per_locus', action='store_true',
-            help='With --vcf: keep one random SNP per CHROM (e.g. RAD locus)'
+            '--min_maf', type=float, default=0.0,
+            help='With --vcf: drop SNPs with a minor allele frequency below '
+                 'this (0: off; filtering that discards data costs power, '
+                 'see README)'
         )
         parser.add_argument(
             '--no_filter', action='store_true',

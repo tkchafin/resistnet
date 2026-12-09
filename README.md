@@ -82,11 +82,10 @@ usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [--concat {none,loc,all}]
                        [--max_missing_ind MAX_MISSING_IND]
                        [--max_missing_locus MAX_MISSING_LOCUS]
-                       [--max_missing_pop MAX_MISSING_POP] [--min_maf MIN_MAF]
-                       [--min_mac MIN_MAC] [--one_snp_per_locus] [--no_filter]
-                       [--seed SEED] [--reachid_col REACHID_COL]
-                       [--length_col LENGTH_COL] [-t PROCS] [-o OUT]
-                       [-O {SHP,GPKG,GDB}] [--gridSearch]
+                       [--max_missing_pop MAX_MISSING_POP] [--min_mac MIN_MAC]
+                       [--min_maf MIN_MAF] [--no_filter] [--seed SEED]
+                       [--reachid_col REACHID_COL] [--length_col LENGTH_COL]
+                       [-t PROCS] [-o OUT] [-O {SHP,GPKG,GDB}] [--gridSearch]
                        [--transFile TRANSFILE] [-v VARS] [-V VARFILE]
                        [-F NFAIL] [-i MAX_ITER] [-r REPS] [-P PWEIGHT]
                        [-S NSTART] [-C NCAND] [-G GAMMA]
@@ -138,20 +137,19 @@ options:
                         or all (default: none)
   --max_missing_ind MAX_MISSING_IND
                         With --vcf: drop individuals missing more than this
-                        proportion of the SNPs (1: off) (default: 0.75)
+                        proportion of the SNPs (1: off) (default: 0.9)
   --max_missing_locus MAX_MISSING_LOCUS
                         With --vcf: drop SNPs missing in more than this
-                        proportion of the individuals (1: off) (default: 0.5)
+                        proportion of the individuals (1: off) (default: 0.8)
   --max_missing_pop MAX_MISSING_POP
                         With --vcf: drop SNPs missing in more than this
                         proportion of the individuals of any site (1: off)
-                        (default: 0.75)
-  --min_maf MIN_MAF     With --vcf: drop SNPs with a minor allele frequency
-                        below this (0: off) (default: 0.05)
+                        (default: 1.0)
   --min_mac MIN_MAC     With --vcf: drop SNPs with a minor allele count below
-                        this (used instead of --min_maf when > 0) (default: 0)
-  --one_snp_per_locus   With --vcf: keep one random SNP per CHROM (e.g. RAD
-                        locus) (default: False)
+                        this (2: singletons; 0: off) (default: 2)
+  --min_maf MIN_MAF     With --vcf: drop SNPs with a minor allele frequency
+                        below this (0: off; filtering that discards data costs
+                        power, see README) (default: 0.0)
   --no_filter           With --vcf: use the VCF as it is (no SNPio filtering)
                         (default: False)
   --seed SEED           Random number seed (default: None)
@@ -540,7 +538,7 @@ with x the model's resistance distance (centred and scaled), ZZ' MLPE's site eff
 * `reach` (the default with a distance matrix alone, `-g`): S = I, MLPE plus the reach effect only. Without per-locus data the noise covariance cannot be measured; in the simulation study this likelihood added false variables more often than `locus` did.
 * `mlpe`: no selection; only the TPE search's models (ResistanceGA's procedure).
 
-With `--vcf`, the SNPs are first filtered with [SNPio](https://github.com/btmartin721/SNPio), and both the genetic distances and the per-locus terms come from the filtered VCF (`$out.filtered.vcf.gz`; SNPio's report in `$out_snpio_output`). In order: biallelic SNPs only; individuals missing more than `--max_missing_ind` of the SNPs (default 0.75); SNPs missing in more than `--max_missing_locus` of the individuals (0.5) or in more than `--max_missing_pop` of the individuals of any site (0.75); SNPs with a minor allele frequency below `--min_maf` (0.05; or a minor allele count below `--min_mac`, when given); monomorphic SNPs; optionally one SNP per locus (`--one_snp_per_locus`). `--no_filter` uses the VCF as it is.
+With `--vcf`, the SNPs are first filtered with [SNPio](https://github.com/btmartin721/SNPio), and both the genetic distances and the per-locus terms come from the filtered VCF (`$out.filtered.vcf.gz`; SNPio's report in `$out_snpio_output`). In order: biallelic SNPs only; individuals missing more than `--max_missing_ind` of the SNPs (default 0.9); SNPs missing in more than `--max_missing_locus` of the individuals (0.8) or, when set below 1, in more than `--max_missing_pop` of the individuals of any site (off by default); SNPs with a minor allele count below `--min_mac` (2: singletons, which in real data are enriched for sequencing errors) or, when set, a minor allele frequency below `--min_maf` (off by default); monomorphic SNPs. `--no_filter` uses the VCF as it is. The defaults are light on purpose. In simulations (50 sites, 4-12 diploid individuals per site, RAD loci with missing data and allele dropout), filters that discard data cost power, and severe ones also let false variables in. From the same raw data (2200 RAD loci), the common thresholds (SNPs missing in at most 0.5 of the individuals and 0.75 of any site's, minor allele frequency 0.05) kept 815 loci, the defaults 1717. At the true 4-variable model, an average of 1.4 vs 2.8 of the 4 variables cost more than 6 AIC to drop. Neither had a false variable gaining 6. Stricter missing-data limits (0.5 per individual, 0.2 per SNP, 0.5 per site) kept 342 loci, and 2 of 20 datasets had a false variable gaining more than 6. The simulation's missing data are random apart from allele dropout. Real data may need stricter filtering for reasons it does not model (paralogs, low-coverage loci): filter those upstream, or raise the thresholds, at a cost in loci. All the SNPs of a CHROM are kept: S is jackknifed over CHROMs, which accounts for linkage within a RAD locus.
 
 The selection minimises AIC + `--select_thr` x (number of variables) (default 6): a variable must improve the AIC by at least 6 to enter and cost at least 6 to leave. Each candidate model is fitted directly (weights, shapes and K by bounded Powell from warm starts, transforms by coordinate search, tau and eta by maximum likelihood). The search has two stages, as validated: first at threshold 2 from two starts, the TPE search's best model and distance alone (backward and forward steps, swaps of each selected variable for its likely stand-ins, and a two-move check), keeping the end with the lower criterion; then, from that selection, at `--select_thr` (variables that cost less are dropped, and the search runs again). The low first threshold lets the search take small first steps, e.g. towards two variables that matter mostly together, which a search at 6 from distance alone would not take.
 
@@ -558,8 +556,8 @@ The Hall of Fame, model-averaged outputs and the report remain those of the TPE 
   --likelihood {locus,reach,mlpe}
   --select_thr SELECT_THR   (default: 6.0)
   --locus_components LOCUS_COMPONENTS
-  --max_missing_ind 0.75 --max_missing_locus 0.5 --max_missing_pop 0.75
-  --min_maf 0.05 [--min_mac N] [--one_snp_per_locus] [--no_filter]
+  --max_missing_ind 0.9 --max_missing_locus 0.8 [--max_missing_pop P]
+  --min_mac 2 [--min_maf F] [--no_filter]
 ```
 
 

@@ -34,23 +34,24 @@ def main():
     if params.vcf:
         os.makedirs(params.out, exist_ok=True)
         if not params.no_filter:
-            print(f"Filtering {params.vcf} with SNPio (individuals missing "
-                  f"> {params.max_missing_ind:g}, SNPs missing > "
-                  f"{params.max_missing_locus:g} overall or > "
-                  f"{params.max_missing_pop:g} in a site, "
-                  + (f"minor allele count < {params.min_mac}"
-                     if params.min_mac > 0 else
-                     f"minor allele frequency < {params.min_maf:g}")
-                  + (", one SNP per locus" if params.one_snp_per_locus
-                     else "") + ")")
+            parts = [f"individuals missing > {params.max_missing_ind:g}",
+                     f"SNPs missing > {params.max_missing_locus:g}"]
+            if params.max_missing_pop < 1:
+                parts.append(f"SNPs missing > {params.max_missing_pop:g} "
+                             "in a site")
+            if params.min_mac > 0:
+                parts.append(f"minor allele count < {params.min_mac}")
+            if params.min_maf > 0:
+                parts.append(f"minor allele frequency < {params.min_maf:g}")
+            print(f"Filtering {params.vcf} with SNPio (removed: "
+                  + "; ".join(parts) + ")")
             params.vcf_used, n = filter_vcf(
                 params.vcf, params.popmap, params.coords,
                 os.path.join(params.out, name),
                 max_missing_ind=params.max_missing_ind,
                 max_missing_locus=params.max_missing_locus,
                 max_missing_pop=params.max_missing_pop,
-                min_maf=params.min_maf, min_mac=params.min_mac,
-                one_snp_per_locus=params.one_snp_per_locus)
+                min_mac=params.min_mac, min_maf=params.min_maf)
             print(f"  kept {n['snps']} of {n['snps_in']} SNPs and "
                   f"{n['inds']} of {n['inds_in']} individuals: "
                   f"{params.vcf_used}")
