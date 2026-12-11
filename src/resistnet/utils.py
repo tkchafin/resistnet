@@ -347,9 +347,11 @@ def filter_vcf(vcf, popmap, coords, out, max_missing_ind=0.9,
     with open(pm, "w") as fh:
         for i, s in inds.items():
             fh.write(f"{i}\t{s}\n")
+    # absolute: write_vcf below reads SNPio's files under this prefix after
+    # the change to the output folder
     gd = VCFReader(filename=vcf, popmapfile=pm, force_popmap=True,
-                   prefix=f"{out}_snpio", show_plots=False, verbose=False,
-                   disable_progress_bar=True)
+                   prefix=os.path.abspath(f"{out}_snpio"), show_plots=False,
+                   verbose=False, disable_progress_bar=True)
     counts = dict(snps_in=int(gd.num_snps), inds_in=int(gd.num_inds))
     f = NRemover2(gd).filter_biallelic()
     if max_missing_ind < 1:

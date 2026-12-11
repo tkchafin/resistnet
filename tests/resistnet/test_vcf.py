@@ -154,19 +154,35 @@ def test_filter_vcf(site_coords, tmp_path):
     assert list(mat.index) == SITES
 
 
+def test_filter_vcf_relative_out(site_coords, tmp_path, monkeypatch):
+    # a relative output prefix in a subfolder, as runResistnet.py passes
+    # with the default -o output (output/output): SNPio's files are found
+    # after the change to the output folder
+    monkeypatch.chdir(tmp_path)
+    os.makedirs("sub")
+    gz, n = utils.filter_vcf(VCF, POPMAP, site_coords, "sub/x")
+    assert os.path.exists(gz) and os.path.exists(gz + ".tbi")
+    assert os.path.samefile(os.path.dirname(os.path.abspath(gz)), "sub")
+    assert n["snps"] <= n["snps_in"]
+    assert not os.path.exists("sub/x.filtered.nremover.vcf.gz")
+    assert not os.path.exists("x.filtered.nremover.vcf.gz")
+
+
 def test_cli_selection_from_vcf(site_coords, tmp_path):
     # runResistnet.py with the defaults and a VCF: SNPio filtering, the TPE
     # search, then the selection under the measured noise covariance
     import json
     script = os.path.join(os.path.dirname(__file__), "..", "..", "scripts",
                           "runResistnet.py")
+    # -o relative to the working directory, as usually given
+    script = os.path.abspath(script)
     out = str(tmp_path / "run" / "test")
     p = subprocess.run(
         [sys.executable, script, "-s", os.path.join(AST, "test.shp"),
          "-c", site_coords, "--vcf", VCF, "--popmap", POPMAP,
          "--vars", "dor_pc_pva", "-i", "3", "-r", "1", "-S", "2", "-t", "1",
-         "--seed", "1", "-o", out],
-        capture_output=True, text=True)
+         "--seed", "1", "-o", os.path.join("run", "test")],
+        capture_output=True, text=True, cwd=tmp_path)
     assert p.returncode == 0, p.stderr[-2000:]
     assert os.path.exists(os.path.join(out, "test.filtered.vcf.gz"))
     prefix = os.path.join(out, "resistance", "test")
