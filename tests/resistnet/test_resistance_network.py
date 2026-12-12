@@ -627,3 +627,17 @@ def test_transformed_cache_matches_transform(resistance_network_fixture):
                                 * 0.7 / 0.7)
     assert np.array_equal(np.asarray(e, float),
                           np.asarray(ref * net._lengths, float))
+
+
+def test_transformed_cache_follows_predictors(resistance_network_fixture):
+    # a new predictors table (as the simulator's re-initialisation for
+    # other samples) must not reuse the old table's transformed columns
+    net = resistance_network_fixture
+    v = net._predictors.columns[0]
+    a = net._transformed(v, 5, 2.0)
+    net._predictors = net._predictors.iloc[:10].copy()
+    b = net._transformed(v, 5, 2.0)
+    assert len(b) == 10 and b is not a
+    assert np.array_equal(b.to_numpy(),
+                          net.transform(net._predictors[v], 5, 2.0)
+                          .to_numpy())

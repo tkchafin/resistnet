@@ -75,11 +75,17 @@ class Scorer:
         self.AAw = self.Aw.T @ self.Aw
         self.Zyw, self.Ayw = self.Zw.T @ self.yw, self.Aw.T @ self.yw
         self.yyw = float(self.yw @ self.yw)
+        # the whitened intercept: with Aw, gives the whitened design of any
+        # model without the n x n product (see parts())
+        self.w1 = w(np.ones(len(self.y)))
 
     def parts(self, e):
         d = np.sqrt(e / e.mean())
-        X = design(self.A @ e)
-        Xw = X if self.Lci is None else self.Lci @ X
+        r = self.A @ e
+        mu, sd = r.mean(), r.std()
+        # whitened design(r): Lci [1, (A e - mu) / sd] = [w1, (Aw e -
+        # mu w1) / sd], an n x reaches product instead of n x n
+        Xw = np.column_stack((self.w1, (self.Aw @ e - mu * self.w1) / sd))
         nz = self.nz
         m = nz + len(e)
         G = np.empty((m, m))
@@ -90,7 +96,7 @@ class Scorer:
         UX = np.vstack((self.Zw.T @ Xw, d[:, None] * (self.Aw.T @ Xw)))
         Uy = np.r_[self.Zyw, d * self.Ayw]
         return dict(G=G, UX=UX, Uy=Uy, XX=Xw.T @ Xw, Xy=Xw.T @ self.yw,
-                    yy=self.yyw, nz=nz, n=self.n, p=X.shape[1])
+                    yy=self.yyw, nz=nz, n=self.n, p=Xw.shape[1])
 
     def llf(self, e, full=False):
         """log-likelihood of the reach resistances e, (tau, eta) at their

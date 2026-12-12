@@ -895,13 +895,20 @@ class ResistanceNetwork:
         """
         transform() of one of the network's variables, memoised per
         (variable, transformation, shape): a search changes one variable
-        at a time, so the others are reused. Computed on the column's
-        values (transform.transform01_values: the same arithmetic, without
+        at a time, so the others are reused; reset when the predictors
+        table is replaced. Computed on the column's values
+        (transform.transform01_values: the same arithmetic, without
         pandas' overhead); columns with missing values take transform().
         """
         t = max(0, int(transformation))
         key = (variable, t, float(shape))
-        cache = self.__dict__.setdefault("_transform_cache", {})
+        # tied to the predictors table: a new one (initialize_predictors(),
+        # e.g. the simulator's other sample sets) starts a new cache
+        pred = self._predictors
+        owner, cache = self.__dict__.get("_transform_cache", (None, None))
+        if owner is not pred:
+            cache = {}
+            self._transform_cache = (pred, cache)
         y = cache.get(key)
         if y is None:
             col = self._predictors[variable]
