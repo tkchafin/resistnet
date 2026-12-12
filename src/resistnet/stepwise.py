@@ -122,6 +122,12 @@ def polish(sc, spec, K, free=None, maxfev=3000):
     return Model(sp, k, a)
 
 
+def codes(sc):
+    """The transformation codes searched: the scorer's transforms (set by
+    run_selection from --transforms), or all (0-8)"""
+    return getattr(sc, "transforms", None) or TRANS
+
+
 def tsearch(sc, m, log=_quiet):
     """Coordinate search over each variable's transform."""
     improved = True
@@ -129,7 +135,7 @@ def tsearch(sc, m, log=_quiet):
         improved = False
         for v in sorted(m.spec):
             best = m
-            for t in TRANS:
+            for t in codes(sc):
                 if t == m.spec[v][1]:
                     continue
                 for s0 in (1.5, 6.0):
@@ -153,7 +159,7 @@ def add_var(sc, m, v):
     K), the two best polished in full."""
     w0 = 0.2 * (max(x[0] for x in m.spec.values()) if m.spec else 1.0)
     cands = []
-    for t in TRANS:
+    for t in codes(sc):
         for s0 in (1.5, 6.0):
             sp = dict(m.spec)
             sp[v] = (w0, t, s0)
@@ -421,6 +427,14 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
     thr0 = min(THR0, thr)
     ends, paths = {}, {}
     starts = []
+    allowed = codes(sc)
+    if start_spec and any(int(x[1]) not in allowed
+                          for x in start_spec.values()):
+        # a start outside the transformations searched: started with the
+        # first allowed one, and re-chosen by the transform search below
+        start_spec = {v: (x if int(x[1]) in allowed else
+                          (x[0], allowed[0], 1.5))
+                      for v, x in start_spec.items()}
     if start_spec:
         lg(f"start: TPE search's best {sorted(start_spec)} K {start_K:.1f}")
         mA = tsearch(sc, polish(sc, start_spec, start_K), lg)
@@ -510,13 +524,14 @@ def start_model(hof_file, cols):
 
 
 def run_selection(net, prefix, likelihood="locus", thr=6.0,
-                  components=None, verbose=True):
+                  components=None, verbose=True, transforms=None):
     """
     Stepwise selection after a TPE search of the resistance model: from
     the search's best model (<prefix>.HallOfFame.tsv) and from distance
     alone, under the chosen network likelihood; writes
     <prefix>.selection.json / .selection.log, <prefix>.selected.tsv and
-    <prefix>.selected.edgeResistance.tsv.
+    <prefix>.selected.edgeResistance.tsv. transforms: the transformation
+    codes searched (default all, 0-8; --transforms).
 
     Returns:
         dict: select()'s result, or None if selection does not apply.
@@ -536,8 +551,12 @@ def run_selection(net, prefix, likelihood="locus", thr=6.0,
     try:
         sc, info = make_scorer(net, likelihood, components=components,
                                verbose=verbose)
+        sc.transforms = tuple(transforms) if transforms else None
+        info["transforms"] = list(codes(sc))
         log(f"Stepwise selection, likelihood {likelihood}, threshold "
             f"{thr:g} AIC per variable")
+        if transforms:
+            log(f"Transformations searched: {', '.join(map(str, codes(sc)))}")
         spec0, K0 = start_model(f"{prefix}.HallOfFame.tsv", sc.cols)
         res = select(sc, spec0, K0, thr=thr, log=log)
         write_selection(res, info, prefix, net, sc)

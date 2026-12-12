@@ -73,6 +73,7 @@ class ModelRunner:
 
         self.fixWeight = None
         self.fixShape = None
+        self.transforms = None    # transformation codes searched (None: 0-8)
         self.fixAsym = False
         self.fixFlow = False
         self.min_weight = None
@@ -549,7 +550,8 @@ class ModelRunner:
 
     def optimise_univariate(self, fitmetric="aic", threads=1,
                             min_weight=0.0, max_shape=None,
-                            out=None, plot=True, verbose=True):
+                            out=None, plot=True, verbose=True,
+                            transforms=None):
         """
         Performs a grid search over transformations and shapes for each
         variable to find the optimal settings, using the given configuration
@@ -562,6 +564,8 @@ class ModelRunner:
             fitmetric (str): Fitness metric to be used for evaluating models.
             out (str or None): If provided, saves the detailed results to a
                                DataFrame with optional PDF plots
+            transforms (sequence or None): Transformation codes to search
+                               (default all, 0-8).
 
         Returns:
             dict: A dictionary containing the best transform and shape
@@ -584,7 +588,7 @@ class ModelRunner:
             results_data = []
 
             # Define the range for transformations and shapes
-            trans_range = range(0, 9)
+            trans_range = list(transforms) if transforms else range(0, 9)
             shape_range = range(1, max_shape+1) if max_shape else range(1, 101)
 
             # Iterate over each variable individually
@@ -774,7 +778,8 @@ class ModelRunnerTPE(ModelRunner):
             elif not self.fixShape:
                 self.space[f"{var_name}_transform"] = hp.choice(
                     f"{var_name}_transform",
-                    list(range(0, 9))
+                    list(self.transforms) if self.transforms
+                    else list(range(0, 9))
                 )
             else:
                 self.space[f"{var_name}_transform"] = hp.choice(
@@ -855,7 +860,7 @@ class ModelRunnerTPE(ModelRunner):
                            max_shape=None, only_keep=None,
                            use_full=False, verbose=True, report_all=False,
                            awsum=0.95, fixed_params=None, out=None,
-                           fixFlow=False):
+                           fixFlow=False, transforms=None):
         """
         Sets the TPE optimization parameters.
 
@@ -875,6 +880,8 @@ class ModelRunnerTPE(ModelRunner):
             awsum (float): Cumulative Akaike weight threshold to retain models.
             fixed_params (dict): Fixed parameters to narrow the search space.
             fixFlow (bool): Leave out the flow term (SAMC only).
+            transforms (sequence or None): Transformation codes searched
+                (default all, 0-8; e.g. params.MONOTONE).
         """
         self.max_evals = max_evals
         self.num_workers = num_workers
@@ -883,6 +890,7 @@ class ModelRunnerTPE(ModelRunner):
         self.fixShape = fixShape
         self.fixAsym = fixAsym
         self.fixFlow = fixFlow
+        self.transforms = tuple(transforms) if transforms else None
         self.min_weight = min_weight
         self.max_shape = max_shape
         self.only_keep = only_keep
@@ -901,7 +909,7 @@ class ModelRunnerTPE(ModelRunner):
                 use_full=False, verbose=True, report_all=False, nFail=None,
                 awsum=0.95, fixed_params=None, out=None, plot=True, reps=10,
                 n_startup=40, n_candidates=48, gamma=0.15, pweight=0.7,
-                fixFlow=False):
+                fixFlow=False, transforms=None):
         """
         Runs the TPE optimization for optimizing the ResistNet model.
 
@@ -930,6 +938,8 @@ class ModelRunnerTPE(ModelRunner):
             reps (int): Number of independent TPE chains; the best model from
                         each is retained in the Hall of Fame.
             fixFlow (bool): Leave out the flow term (SAMC only).
+            transforms (sequence or None): Transformation codes searched
+                (default all, 0-8).
         """
         try:
             # Set TPE parameters
@@ -937,7 +947,7 @@ class ModelRunnerTPE(ModelRunner):
                                     fixShape, fixAsym, min_weight, max_shape,
                                     only_keep, use_full, verbose,
                                     report_all, awsum, fixed_params, out,
-                                    fixFlow)
+                                    fixFlow, transforms)
 
             # Parse optional input fixed_params
             if fixed_params:

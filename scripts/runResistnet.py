@@ -104,7 +104,8 @@ def main():
                 max_shape=params.max_shape,
                 out=prefix,
                 plot=True,
-                verbose=True
+                verbose=True,
+                transforms=params.transform_codes
             )
 
         # Step 2: Run optimisation
@@ -131,7 +132,8 @@ def main():
             reps=params.reps,
             n_startup=params.nstart,
             n_candidates=params.ncand,
-            gamma=params.gamma
+            gamma=params.gamma,
+            transforms=params.transform_codes
         )
         # Step 2b: resistance model: stepwise variable selection under the
         # network likelihood, from the TPE search's best model and from
@@ -148,7 +150,8 @@ def main():
             run_selection(network, prefix, likelihood=params.likelihood,
                           thr=params.select_thr,
                           components=locus_components(params),
-                          verbose=True)
+                          verbose=True,
+                          transforms=params.transform_codes)
         runs[model] = (network, runner, prefix)
 
     # Step 3: With both models, rank their models together

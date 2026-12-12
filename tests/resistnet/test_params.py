@@ -160,3 +160,26 @@ def test_resistance_limits():
     with patch.object(sys, 'argv', testargs):
         args = parseArgs()
         assert args.max_resist == 50
+
+
+@pytest.mark.parametrize("value, codes", [
+    ("all", None), ("monotone", (0, 5, 6, 7, 8)),
+    ("Monotone", (0, 5, 6, 7, 8)), ("5, 1,5", (1, 5)),
+    ("0,1,2,3,4,5,6,7,8", None)])
+def test_transforms_option(value, codes):
+    testargs = ["prog", "--vars", "var1", "--transforms", value]
+    with patch.object(sys, 'argv', testargs):
+        args = parseArgs()
+        assert args.transform_codes == codes
+    with patch.object(sys, 'argv', ["prog", "--vars", "var1"]):
+        assert parseArgs().transform_codes is None   # default: all
+
+
+@pytest.mark.parametrize("extra", [
+    ["--transforms", "9"], ["--transforms", "ricker"], ["--transforms", ","],
+    ["--transforms", "monotone", "--fixShape"]])
+def test_transforms_option_errors(extra):
+    testargs = ["prog", "--vars", "var1"] + extra
+    with patch.object(sys, 'argv', testargs):
+        with pytest.raises(SystemExit):
+            parseArgs()
