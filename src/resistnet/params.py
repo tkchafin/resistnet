@@ -212,10 +212,12 @@ class parseArgs:
         parser.add_argument(
             '--transforms', type=str, default='all',
             help=('Transformations searched (TPE search, --gridSearch and '
-                  'the stepwise selection): all (the nine of ResistanceGA), '
-                  'monotone (none and the four monomolecular forms: no '
-                  'Ricker humps), or a comma-separated list of codes 0-8 '
-                  '(see the Hall of Fame)')
+                  'the stepwise selection): all (none and the eight Ricker '
+                  'and monomolecular forms, as ResistanceGA\'s select.trans '
+                  '"A"), monotone (none and the four monomolecular forms, '
+                  'close to ResistanceGA\'s default "M": no Ricker humps), '
+                  'or a comma-separated list of codes 0-8 (see the Hall of '
+                  'Fame)')
         )
 
         # Variable selection under the network likelihood (resistance model)
