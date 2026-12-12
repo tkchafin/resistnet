@@ -20,11 +20,13 @@ transform, screened on its own parameters, the best two then polished in
 full), with the variance parameters (tau, eta) alternated with the surface's;
 transforms are re-chosen by coordinate search after every accepted step.
 The search runs from two starts, the TPE search's best model and distance
-alone, and keeps the end with the lower criterion. Each run is backward and
-forward steps until neither applies, then swaps (each selected variable
-replaced by one of its likely stand-ins), then a two-move check (a variable
-dropped and another swapped together: a stand-in can be held in place by an
-extra variable when neither move helps alone).
+alone, first at a low threshold (2), then each end at thr, and keeps the
+selection with the lower criterion. Each run is backward and forward steps
+until neither applies, then swaps (each selected variable replaced by one of
+its likely stand-ins), then a two-move check: two variables dropped together
+(a pair can each cost more than thr to drop and less than 2 thr together),
+or a variable dropped and another swapped (a stand-in can be held in place
+by an extra variable when neither move helps alone).
 """
 import json
 import time
@@ -256,16 +258,33 @@ def stepwise(sc, m, V, thr, log, cache, runners):
 
 
 def lookahead(sc, m, V, thr, log, cache, corr):
-    """Two-move check at the end of a search: for each variable whose drop
-    costs less than thr + LA, drop it, then try each remaining variable's 2
-    most correlated replacements; the best such model is returned if it
-    lowers the criterion by at least EPS (a stand-in held in place by an
-    extra variable)."""
+    """Two-move check at the end of a search: (1) each pair of variables
+    dropped together (two variables can each cost more than thr to drop
+    but less than 2 thr together: a pair fitting the same noise); (2) for
+    each variable whose drop costs less than thr + LA, drop it, then try
+    each remaining variable's 2 most correlated replacements (a stand-in
+    held in place by an extra variable). The best such model is returned if
+    it lowers the criterion by at least EPS."""
     if len(m.spec) < 2:
         return None
     cur = criterion(m, thr)
     best = None
-    for v in sorted(m.spec):
+    vs = sorted(m.spec)
+    pairs = {}
+    for i, v in enumerate(vs):
+        for u in vs[i + 1:]:
+            sp = {x: y for x, y in m.spec.items() if x not in (u, v)}
+            key = tuple(sorted(sp))
+            c = cache.get(key) or polish(sc, sp, m.K)
+            cache.setdefault(key, c)
+            pairs[(v, u)] = c
+    pairs = refine(sc, pairs, 2, cache)
+    (v, u), c = min(pairs.items(), key=lambda kv: kv[1].aic)
+    log(f"two-move check: -{v} -{u} (cost {c.aic - m.aic:+.2f}): "
+        f"criterion {criterion(c, thr) - cur:+.2f}")
+    if criterion(c, thr) < cur - EPS:
+        best = c
+    for v in vs:
         sp = {x: y for x, y in m.spec.items() if x != v}
         key = tuple(sorted(sp))
         b = cache.get(key) or polish(sc, sp, m.K)
@@ -397,8 +416,10 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
     """
     Stepwise selection in two stages (as validated in the simulation
     study): at threshold THR0 (2) from two starts, the given model (e.g.
-    the TPE search's best) and distance alone, the end with the lower
-    criterion kept; then re-thresholded (rethreshold()) at thr.
+    the TPE search's best) and distance alone; then each end
+    re-thresholded (rethreshold()) at thr, and the selection with the lower
+    criterion at thr kept (ties: the end with the lower criterion at
+    THR0).
     The low first threshold lets a forward search take a first small step
     (e.g. one of two variables that matter mostly together), which a search
     at 6 from distance alone would not take.
@@ -413,9 +434,11 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
         log (callable): progress messages.
 
     Returns:
-        dict: selected Model ("model"), both first-stage ends, the paths,
-              each stage's selection and the drop cost of each selected
-              variable.
+        dict: selected Model ("model"), the start it came from
+              ("from_start"), both first-stage ends ("ends") and their
+              selections at thr ("finals"; one if both ends have the same
+              variables), the paths, each stage's selection and the drop
+              cost of each selected variable.
     """
     V = list(variables) if variables is not None else list(sc.cols)
     t0 = time.time()
@@ -449,17 +472,29 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
         lg(f"end ({name}): {list(ends[name].vars()) or 'distance'} AIC "
            f"{ends[name].aic:.2f} criterion "
            f"{criterion(ends[name], thr0):.2f}")
-    k = min(ends, key=lambda x: criterion(ends[x], thr0))
-    m = ends[k]
-    stages = {f"{thr0:g}": m.dump()}
-    for t in [x for x in LADDER if thr0 < x < thr] + (
-            [thr] if thr > thr0 else []):
-        lg(f"== threshold {t:g}")
-        m, p = rethreshold(sc, m, V, t, lg, corr)
-        paths[f"threshold_{t:g}"] = p
-        stages[f"{t:g}"] = m.dump()
-        lg(f"threshold {t:g}: {list(m.vars()) or 'distance'} AIC "
-           f"{m.aic:.2f}")
+    order = sorted(ends, key=lambda x: criterion(ends[x], thr0))
+    later = [x for x in LADDER if thr0 < x < thr] + (
+        [thr] if thr > thr0 else [])
+    # each first-stage end (with different variables) re-thresholded; the
+    # end with the lower criterion at thr0 need not be the better at thr
+    finals = {}
+    for name in order:
+        if any(ends[name].vars() == ends[x].vars() for x in finals):
+            continue
+        m = ends[name]
+        st = {f"{thr0:g}": m.dump()}
+        for t in later:
+            lg(f"== threshold {t:g}, from the {name} end")
+            m, p = rethreshold(sc, m, V, t, lg, corr)
+            paths[f"threshold_{t:g}_{name}"] = p
+            st[f"{t:g}"] = m.dump()
+            lg(f"threshold {t:g} ({name}): {list(m.vars()) or 'distance'} "
+               f"AIC {m.aic:.2f} criterion {criterion(m, t):.2f}")
+        finals[name] = (m, st)
+    k = min(finals, key=lambda x: criterion(finals[x][0], thr))
+    m, stages = finals[k]
+    if len(finals) > 1:
+        lg(f"kept the {k} end's selection")
     # the final model's fit (variance parameters) and each variable's cost
     m = Model(m.spec, m.K, sc.aic(m.spec, m.K, full=True))
     vp = sc.variance_parameters()
@@ -473,6 +508,7 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
        f"AIC cost of dropping each: {drops}")
     return dict(model=m, from_start=k, drop_costs=drops, thr=thr,
                 variance=vp, ends={x: ends[x].dump() for x in ends},
+                finals={x: finals[x][0].dump() for x in finals},
                 stages=stages, paths=paths, evaluations=sc.nev,
                 seconds=round(time.time() - t0))
 

@@ -88,6 +88,56 @@ def test_select_restricted_transforms():
     assert r["model"].vars() == ("a", "b")
 
 
+class SetScorer(FakeScorer):
+    """AIC gain of each set of variables given directly (any transform;
+    sets not listed: the sum of their variables' own gains)"""
+
+    def __init__(self, sets):
+        self.sets = {frozenset(k): g for k, g in sets.items()}
+        cols = sorted({v for k in sets for v in k})
+        super().__init__({v: self.sets.get(frozenset(v), 0.0)
+                          for v in cols}, {v: 0 for v in cols})
+
+    def aic(self, spec, K, full=False):
+        self.nev += 1
+        if not spec:
+            return 100.0
+        g = self.sets.get(frozenset(spec),
+                          sum(self.gains[v] for v in spec))
+        return 100.0 - g + (np.log(K) - np.log(20.0)) ** 2 + sum(
+            (np.log(s) - np.log(3.0)) ** 2 for (w, t, s) in spec.values())
+
+
+def test_select_pair_drop():
+    # a and b each cost 7 to drop but 9.2 together (each gains 2.2 alone):
+    # at threshold 6 the pair is worse than distance alone (criterion
+    # 100 - 9.2 + 12 = 102.8 against 100), which only dropping both finds
+    sc = SetScorer({"a": 2.2, "b": 2.2, "ab": 9.2, "c": 0.0, "d": 0.0})
+    msgs = []
+    r = sw.select(sc, {"a": (1.0, 0, 3.0), "b": (1.0, 0, 3.0)}, 20.0,
+                  thr=6.0, log=msgs.append)
+    assert r["model"].vars() == ()
+    assert r["stages"]["2"]["vars"] == ["a", "b"]
+    assert any("two-move check: -a -b" in s for s in msgs)
+
+
+def test_select_both_ends_rethresholded():
+    # threshold 2: the TPE start ends at the truth {a, b} (criterion 86),
+    # distance alone at {a, c, d} (83, lower; each of its variables costs
+    # 8.5-9 to drop, so it stays at 6: 95); at 6 the truth is better (94)
+    sc = SetScorer({"a": 10, "b": 8, "c": 11, "d": 3, "ab": 18, "ac": 14,
+                    "ad": 14, "bc": 13, "bd": 11, "cd": 14.5, "abc": 19,
+                    "abd": 19, "acd": 23, "bcd": 15.5, "abcd": 24})
+    r = sw.select(sc, {"a": (1.0, 0, 3.0), "b": (1.0, 0, 3.0)}, 20.0,
+                  thr=6.0, log=lambda s: None)
+    assert r["ends"]["tpe_best"]["vars"] == ["a", "b"]
+    assert r["ends"]["distance"]["vars"] == ["a", "c", "d"]
+    assert r["finals"]["distance"]["vars"] == ["a", "c", "d"]
+    assert r["model"].vars() == ("a", "b")
+    assert r["from_start"] == "tpe_best"
+    assert r["stages"]["2"]["vars"] == ["a", "b"]
+
+
 def test_criterion_and_model_dump():
     m = sw.Model({"x": (0.5, 3, 2.0)}, 12.0, -100.0)
     assert sw.criterion(m, 6.0) == -94.0
