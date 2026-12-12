@@ -556,7 +556,7 @@ Outputs (in the resistance model's folder):
 * `$out.selected.edgeResistance.tsv`: each reach's resistance under the selected model;
 * `$out.selection.json` and `$out.selection.log`: the search (both starts' paths and ends, every step's AIC changes, tau and eta, the shrinkage of S).
 
-The Hall of Fame, model-averaged outputs and the report remain those of the TPE search under MLPE. Selection is not run with `--fixWeight` or `--fixShape`, and applies to the standard model only (not yet to SAMC or the coalescent model). The selection adds about as much time as the TPE search (about an hour at 34 sites with 10 candidate variables).
+The Hall of Fame, model-averaged outputs and the report remain those of the TPE search under MLPE. Selection is not run with `--fixWeight` or `--fixShape`, and applies to the standard model only (not yet to SAMC or the coalescent model). In the simulation study (50 sites, 10 candidate variables, all nine transformations, one core of a laptop busy with other runs), a full selection took 5 to 21 minutes.
 
 ```
   --likelihood {locus,reach,mlpe}
