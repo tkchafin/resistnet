@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from scipy.linalg import solve_triangular
 from scipy.optimize import minimize
 
 import resistnet.utils as utils
@@ -202,8 +203,11 @@ def gls_edge(parts, tau, eta):
     s[nz:] = np.sqrt(eta)
     C = np.eye(m) + s[:, None] * parts["G"] * s[None, :]
     L = np.linalg.cholesky(C)
-    WX = np.linalg.solve(L, s[:, None] * parts["UX"])
-    Wy = np.linalg.solve(L, s * parts["Uy"])
+    # one triangular solve for both (L is the Cholesky factor)
+    W = solve_triangular(L, np.column_stack((s[:, None] * parts["UX"],
+                                             s * parts["Uy"])),
+                         lower=True, check_finite=False)
+    WX, Wy = W[:, :-1], W[:, -1]
     XMX = parts["XX"] - WX.T @ WX
     XMy = parts["Xy"] - WX.T @ Wy
     yMy = parts["yy"] - Wy @ Wy

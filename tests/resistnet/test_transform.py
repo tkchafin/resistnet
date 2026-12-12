@@ -107,3 +107,28 @@ def test_transformations_match_resistancega():
                            1)
         np.testing.assert_allclose(np.asarray(y), g["value"], atol=1e-12,
                                    err_msg=f"{name}, shape {shape}")
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_transform01_values_bitwise(seed):
+    # The array path of the search equals apply_transformation() then
+    # rescaleCols(0, 1) (ResistanceNetwork.transform) bit for bit, for
+    # every transformation and continuous shapes, on skewed 0-10 data with
+    # ties and zeros
+    from resistnet.transform import (apply_transformation, rescaleCols,
+                                     transform01_values)
+    rng = np.random.default_rng(seed)
+    raw = np.r_[np.zeros(40), rng.lognormal(0, 2, 400), np.full(5, 3.0)]
+    col = rescaleCols(pd.Series(raw, name="v"), 0, 10)
+    x = col.to_numpy(dtype=float)
+    for t in range(9):
+        for s in (1, 1.0001, 1.3719, 2, 3.5, 7.25, 14.99, 15, 50):
+            ref = rescaleCols(apply_transformation(col, t, s), 0, 1)
+            ref = ref.to_numpy(dtype=float)
+            got = transform01_values(x, t, s)
+            assert got.dtype == ref.dtype
+            assert np.array_equal(got.view(np.uint64), ref.view(np.uint64)), \
+                (t, s)
+    assert transform01_values(x, 9, 2.0) is None
+    assert np.array_equal(transform01_values(x, 5, 0), (x - x.min())
+                          / (x - x.min()).max())

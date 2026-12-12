@@ -291,3 +291,71 @@ def validate_arguments(dat, shape, ceiling):
 
     if shape == 0:
         raise ValueError("'shape' must not be zero.")
+
+
+# --------------------------------------------------------------------------
+# The same transformations on float arrays, for the model search's inner
+# loop (pandas' per-operation overhead was most of a selection's time). The
+# arithmetic is that of the functions above, operation for operation (each
+# pandas operation is the same NumPy ufunc on the column's values), so the
+# values are identical; tests compare them bit for bit.
+# --------------------------------------------------------------------------
+def _rescale_values(x, m, M):
+    """rescaleCols() of a float array without NaN"""
+    y = x - x.min()
+    y = y / y.max()
+    return (y * (M - m)) + m
+
+
+def _reversed_values(x):
+    """rescaleCols((-1 * dat), min(dat), max(dat)), as the rev* forms"""
+    return _rescale_values(-1 * x, x.min(), x.max())
+
+
+def _ricker_values(x, s):
+    return 1 * x * np.exp(-1 * x / s) + 1
+
+
+def _inv_ricker_values(x, s):
+    return (-1 * 1) * x * np.exp(-1 * x / s) - 1
+
+
+def _mono_values(x, s):
+    return 1 * (1 - np.exp(-1 * x / s)) + 1
+
+
+def _inv_mono_values(x, s):
+    d = 1 * np.exp(-1 * x / s)
+    return (d - d.min()) + 1
+
+
+_VALUES = {
+    1: _ricker_values,
+    2: lambda x, s: _ricker_values(_reversed_values(x), s),
+    3: _inv_ricker_values,
+    4: lambda x, s: _inv_ricker_values(_reversed_values(x), s),
+    5: _mono_values,
+    6: lambda x, s: _mono_values(_reversed_values(x), s),
+    7: _inv_mono_values,
+    8: lambda x, s: _inv_mono_values(_reversed_values(x), s),
+}
+
+
+def transform01_values(x, transformation, shape):
+    """
+    apply_transformation() then rescaleCols(..., 0, 1) (as
+    ResistanceNetwork.transform()) on a float array without NaN: the same
+    values, without pandas.
+
+    Returns:
+        numpy.ndarray, or None for a code apply_transformation() does not
+        know (the caller then uses the pandas functions, which warn).
+    """
+    t = int(transformation)
+    if t == 0 or shape == 0:
+        d = x
+    elif t in _VALUES:
+        d = _VALUES[t](x, shape)
+    else:
+        return None
+    return _rescale_values(d, 0, 1)
