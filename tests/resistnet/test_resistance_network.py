@@ -606,3 +606,24 @@ def test_paths_follow_river_length(tmp_path):
     assert net._inc.tolist() == [[1, 1]]
     from resistnet.report import river_distance_matrix
     assert river_distance_matrix(net)[0, 1] == pytest.approx(1.0)
+
+
+def test_transformed_cache_matches_transform(resistance_network_fixture):
+    # The search's memoised, array-based transform gives transform()'s
+    # values exactly, and the surface built from it is unchanged
+    net = resistance_network_fixture
+    v = net._predictors.columns[0]
+    for t in range(9):
+        for s in (1, 2.5, 7.123, 15):
+            ref = net.transform(net._predictors[v], t, s)
+            got = net._transformed(v, t, s)
+            assert got.index.equals(ref.index) and got.name == ref.name
+            assert np.array_equal(got.to_numpy().view(np.uint64),
+                                  ref.to_numpy().view(np.uint64))
+            assert net._transformed(v, t, s) is got        # memoised
+    ind = [1, 0.7, 3, 2.25, 40.0]
+    e = net.edge_resistances(ind)
+    ref = 1.0 + (40.0 - 1.0) * (net.transform(net._predictors[v], 3, 2.25)
+                                * 0.7 / 0.7)
+    assert np.array_equal(np.asarray(e, float),
+                          np.asarray(ref * net._lengths, float))
