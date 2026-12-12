@@ -61,6 +61,33 @@ def test_select_threshold():
     assert list(r2["ends"]) == ["distance"]
 
 
+def test_select_restricted_transforms():
+    # --transforms: only the codes given are screened and re-chosen. "a"
+    # pays only with transform 2 (a Ricker form), so under the monotone
+    # set it cannot enter; a start with transform 2 is re-chosen
+    from resistnet.params import MONOTONE
+    gains = {"a": 20.0, "b": 4.0, "c": 1.0, "d": 0.0}
+    best = {"a": 2, "b": 5, "c": 1, "d": 0}
+    sc = FakeScorer(gains, best)
+    sc.transforms = MONOTONE
+    tried = []
+    orig = sc.aic
+
+    def spy(spec, K, full=False):
+        tried.extend(int(x[1]) for x in spec.values())
+        return orig(spec, K, full)
+    sc.aic = spy
+    r = sw.select(sc, {"a": (1.0, 2, 3.0)}, 5.0, thr=2.0,
+                  log=lambda s: None)
+    assert r["model"].vars() == ("b",)
+    assert r["model"].spec["b"][1] == 5
+    assert tried and set(tried) <= set(MONOTONE)
+    # all transformations (default): "a" enters with its Ricker form
+    sc = FakeScorer(gains, best)
+    r = sw.select(sc, {}, 5.0, thr=2.0, log=lambda s: None)
+    assert r["model"].vars() == ("a", "b")
+
+
 def test_criterion_and_model_dump():
     m = sw.Model({"x": (0.5, 3, 2.0)}, 12.0, -100.0)
     assert sw.criterion(m, 6.0) == -94.0

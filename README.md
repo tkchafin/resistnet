@@ -91,6 +91,7 @@ usage: runResistnet.py [-h] [-g INMAT] [-s SHAPEFILE] [-c COORDS] [-n NETWORK]
                        [-S NSTART] [-C NCAND] [-G GAMMA]
                        [-f {aic,loglik,r2m,delta}] [--fixWeight] [--fixShape]
                        [--max_shape MAX_SHAPE] [--min_weight MIN_WEIGHT]
+                       [--transforms TRANSFORMS]
                        [--likelihood {locus,reach,mlpe}]
                        [--select_thr SELECT_THR]
                        [--locus_components LOCUS_COMPONENTS]
@@ -199,6 +200,14 @@ options:
                         log-uniformly) (default: 15)
   --min_weight MIN_WEIGHT
                         Minimum weight parameter (default: 0.0)
+  --transforms TRANSFORMS
+                        Transformations searched (TPE search, --gridSearch and
+                        the stepwise selection): all (none and the eight
+                        Ricker and monomolecular forms, as ResistanceGA's
+                        select.trans "A"), monotone (none and the four
+                        monomolecular forms, close to ResistanceGA's default
+                        "M": no Ricker humps), or a comma-separated list of
+                        codes 0-8 (see the Hall of Fame) (default: all)
   --likelihood {locus,reach,mlpe}
                         Resistance model: after the TPE search (scored by
                         MLPE, as ResistanceGA), select the model's variables
@@ -495,6 +504,14 @@ These are also plotted for simple visualisation on the input spatial network, in
                         log-uniformly) (default: 15)
   --min_weight MIN_WEIGHT
                         Minimum weight parameter (default: 0.0)
+  --transforms TRANSFORMS
+                        Transformations searched (TPE search, --gridSearch and
+                        the stepwise selection): all (none and the eight
+                        Ricker and monomolecular forms, as ResistanceGA's
+                        select.trans "A"), monotone (none and the four
+                        monomolecular forms, close to ResistanceGA's default
+                        "M": no Ricker humps), or a comma-separated list of
+                        codes 0-8 (see the Hall of Fame) (default: all)
   --gridSearch          Run grid-search to find fixed transformations
                         (default: False)
   --transFile TRANSFILE
@@ -502,6 +519,8 @@ These are also plotted for simple visualisation on the input spatial network, in
 ```
 
 For each variable, the search space includes whether it is included in the model, its weight (between `--min_weight` and 1.0), one of the nine transformations listed above, and the transformation shape (a whole number between 1 and `--max_shape`, default 15). Shapes are drawn log-uniformly: on the 0-10 scale, small shapes give the most different curves, while large shapes all give nearly linear ones, so small shapes are tried more often. In simulations, this found a narrow optimum at a small shape (a Ricker with shape 3 on a skewed covariate) in 3 of 4 runs, against 0 of 4 when shapes were drawn uniformly from 1 to 100, and cost nothing when the truth was nearly linear (shape 50). As in ResistanceGA (shapes 0.5-14.5), the default maximum is about 15. `--fixWeight` fixes all weights at 1.0, and `--fixShape` turns off the transformations.
+
+`--transforms` sets which transformations are searched, in the TPE search, in `--gridSearch` and in the stepwise selection (see [Variable selection](#selection)): `all` (the default: no transformation and the eight Ricker and monomolecular forms, as ResistanceGA's `select.trans = "A"`), `monotone` (no transformation and the four monomolecular forms, codes 0 and 5-8; close to ResistanceGA's own default, `select.trans = "M"`, the four monomolecular forms), or a list of codes such as `0,5,7`. (ResistanceGA also treats a Ricker-family fit with a shape above 5 as no effect; `ResistNet` keeps it.) Monotone curves cannot express a hump-shaped effect, but they are less able to fit noise. In the selection study (50 sites, ~1000 RAD loci after filtering, `--likelihood locus`, threshold 6), the false variables selected with all nine transformations had a Ricker-family transformation, mostly with a small shape (all but one, which stood in for a correlated true variable): on the 0-10 scale a Ricker with shape 1 peaks at 1 and is near 0 by 5, close to an on/off switch for the few reaches where a skewed variable is low but not zero. Over 57 simulated datasets with no effect or two monotone effects, `monotone` selected 1 false variable against 6 (in 4 datasets) with `all`. It missed both true variables in one dataset, where they cost 5.3 and 8.8 AIC to drop with `monotone` against 6.3 and 12.8 with `all` (`all` missed one true variable in another dataset). It found the same model for the real Neosho madtom data (lake volume, inverse monomolecular). Its cost is hump-shaped effects (Ricker, shape 3): a strong hump on pasture alone was found in 6 of 6 datasets with `all` and in none with `monotone`; one on forest alone in 6 of 6 and 5 of 6 (a monomolecular curve can follow part of a hump); a weaker hump on pasture beside a decreasing forest effect in 6 of 13 and none.
 
 Each of the `-r,--reps` chains is independent, and up to `-i,--max_iter` x `-r,--reps` models will be evaluated in total. Because the best model from each chain is retained in the Hall of Fame, `-r,--reps` also sets the number of models available for model-averaging. `-t,--procs` only sets how many models are evaluated in parallel.
 
@@ -540,7 +559,7 @@ with x the model's resistance distance (centred and scaled), ZZ' MLPE's site eff
 
 With `--vcf`, the SNPs are first filtered with [SNPio](https://github.com/btmartin721/SNPio), and both the genetic distances and the per-locus terms come from the filtered VCF (`$out.filtered.vcf.gz`; SNPio's report in `$out_snpio_output`). In order: biallelic SNPs only; individuals missing more than `--max_missing_ind` of the SNPs (default 0.9); SNPs missing in more than `--max_missing_locus` of the individuals (0.8) or, when set below 1, in more than `--max_missing_pop` of the individuals of any site (off by default); SNPs with a minor allele count below `--min_mac` (2: singletons, which in real data are enriched for sequencing errors) or, when set, a minor allele frequency below `--min_maf` (off by default); monomorphic SNPs. `--no_filter` uses the VCF as it is. The defaults are light on purpose. In simulations (50 sites, 4-12 diploid individuals per site, RAD loci with missing data and allele dropout), filters that discard data cost power, and severe ones also let false variables in. From the same raw data (2200 RAD loci), the common thresholds (SNPs missing in at most 0.5 of the individuals and 0.75 of any site's, minor allele frequency 0.05) kept 815 loci, the defaults 1717. At the true 4-variable model, an average of 1.4 vs 2.8 of the 4 variables cost more than 6 AIC to drop. Neither had a false variable gaining 6. Stricter missing-data limits (0.5 per individual, 0.2 per SNP, 0.5 per site) kept 342 loci, and 2 of 20 datasets had a false variable gaining more than 6. The simulation's missing data are random apart from allele dropout. Real data may need stricter filtering for reasons it does not model (paralogs, low-coverage loci): filter those upstream, or raise the thresholds, at a cost in loci. All the SNPs of a CHROM are kept: S is jackknifed over CHROMs, which accounts for linkage within a RAD locus.
 
-The selection minimises AIC + `--select_thr` x (number of variables) (default 6): a variable must improve the AIC by at least 6 to enter and cost at least 6 to leave. Each candidate model is fitted directly (weights, shapes and K by bounded Powell from warm starts, transforms by coordinate search, tau and eta by maximum likelihood). The search has two stages, as validated: first at threshold 2 from two starts, the TPE search's best model and distance alone (backward and forward steps, swaps of each selected variable for its likely stand-ins, and a two-move check), keeping the end with the lower criterion; then, from that selection, at `--select_thr` (variables that cost less are dropped, and the search runs again). The low first threshold lets the search take small first steps, e.g. towards two variables that matter mostly together, which a search at 6 from distance alone would not take.
+The selection minimises AIC + `--select_thr` x (number of variables) (default 6): a variable must improve the AIC by at least 6 to enter and cost at least 6 to leave. Each candidate model is fitted directly (weights, shapes and K by bounded Powell from warm starts, transforms by coordinate search over those given by `--transforms`, tau and eta by maximum likelihood). The search has two stages, as validated: first at threshold 2 from two starts, the TPE search's best model and distance alone (backward and forward steps, swaps of each selected variable for its likely stand-ins, and a two-move check), keeping the end with the lower criterion; then, from that selection, at `--select_thr` (variables that cost less are dropped, and the search runs again). The low first threshold lets the search take small first steps, e.g. towards two variables that matter mostly together, which a search at 6 from distance alone would not take.
 
 Validation, by simulation with known truth (threshold 6; GDP and population, which the simulations cannot tell apart, scored as one variable):
 

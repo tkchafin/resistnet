@@ -276,3 +276,40 @@ def test_max_resistance_per_km(model_runner_fixture, tmp_path):
     assert rows.loc["max_resistance", "Value"] == pytest.approx(
         best["max_resistance"])
     assert rows["Contribution"].sum() == pytest.approx(1.0, abs=1e-9)
+
+
+def test_transforms_search_space(model_runner_fixture, tmp_path):
+    # --transforms restricts the transformation codes searched; the
+    # hp.choice index maps back to the code (space_eval), so the models
+    # evaluated and kept use only those codes
+    import hyperopt.pyll.stochastic as stoch
+    from resistnet.params import MONOTONE
+    runner = model_runner_fixture
+    runner.set_tpe_parameters(max_shape=15, transforms=MONOTONE)
+    runner.initialize_space()
+    name = [k for k in runner.space if k.endswith("_transform")][0]
+    rng = np.random.default_rng(1)
+    draws = {stoch.sample(runner.space[name], rng=rng) for _ in range(500)}
+    assert draws == set(MONOTONE)
+    # default: all nine
+    runner.set_tpe_parameters(max_shape=15)
+    runner.initialize_space()
+    draws = {stoch.sample(runner.space[name], rng=rng) for _ in range(500)}
+    assert draws == set(range(9))
+
+    out = str(tmp_path / "mono")
+    seen = []
+    orig = runner.convert_params_to_individual
+
+    def spy(params):
+        ind = orig(params)
+        seen.append(ind[2])
+        return ind
+    runner.convert_params_to_individual = spy
+    runner.run_tpe(max_evals=12, threads=1, reps=2, max_shape=15,
+                   n_startup=4, out=out, verbose=False, plot=False,
+                   transforms=(1, 7))
+    assert seen and set(seen) <= {1, 7}
+    hof = pd.read_csv(f"{out}.HallOfFame.tsv", sep="\t", na_values="-")
+    used = hof.loc[hof["run_mm_cyr"] == 1, "run_mm_cyr_trans"]
+    assert set(used.astype(int)) <= {1, 7}

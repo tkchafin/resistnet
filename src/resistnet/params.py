@@ -209,6 +209,16 @@ class parseArgs:
             '--min_weight', type=float, default=0.0, required=False,
             help='Minimum weight parameter'
         )
+        parser.add_argument(
+            '--transforms', type=str, default='all',
+            help=('Transformations searched (TPE search, --gridSearch and '
+                  'the stepwise selection): all (none and the eight Ricker '
+                  'and monomolecular forms, as ResistanceGA\'s select.trans '
+                  '"A"), monotone (none and the four monomolecular forms, '
+                  'close to ResistanceGA\'s default "M": no Ricker humps), '
+                  'or a comma-separated list of codes 0-8 (see the Hall of '
+                  'Fame)')
+        )
 
         # Variable selection under the network likelihood (resistance model)
         parser.add_argument(
@@ -400,6 +410,10 @@ class parseArgs:
             parser.error("--min_mac must be at least 0")
         if self.select_thr < 0:
             parser.error("--select_thr must be at least 0")
+        self.transform_codes = transform_codes(self.transforms, parser)
+        if self.transform_codes is not None and self.fixShape:
+            parser.error("--transforms has no effect with --fixShape "
+                         "(no transformations)")
         if self.max_resist <= 1:
             parser.error("--max_resist must be greater than 1")
         if self.fix_resist is not None and self.fix_resist < 1:
@@ -435,3 +449,30 @@ class parseArgs:
             sys.exit(1)
         if self.vars:
             self.agg_opts = {var: "ARITH" for var in self.variables}
+
+
+MONOTONE = (0, 5, 6, 7, 8)
+
+
+def transform_codes(value, parser=None):
+    """
+    The transformation codes of --transforms: None for all (0-8), the
+    monotone set (none and the four monomolecular forms), or a list of
+    codes.
+    """
+    v = str(value).strip().lower()
+    if v == "all":
+        return None
+    if v == "monotone":
+        return MONOTONE
+    try:
+        codes = sorted({int(x) for x in v.split(",") if x.strip() != ""})
+    except ValueError:
+        codes = []
+    if not codes or any(c < 0 or c > 8 for c in codes):
+        msg = ("--transforms must be all, monotone, or a comma-separated "
+               "list of codes 0-8")
+        if parser is not None:
+            parser.error(msg)
+        raise ValueError(msg)
+    return None if codes == list(range(9)) else tuple(codes)
