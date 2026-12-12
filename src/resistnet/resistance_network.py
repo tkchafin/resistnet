@@ -891,6 +891,38 @@ class ResistanceNetwork:
         d = trans.apply_transformation(dat, max(0, transformation), shape)
         return trans.rescaleCols(d, 0, 1)
 
+    def _transformed(self, variable, transformation, shape):
+        """
+        transform() of one of the network's variables, memoised per
+        (variable, transformation, shape): a search changes one variable
+        at a time, so the others are reused; reset when the predictors
+        table is replaced. Computed on the column's values
+        (transform.transform01_values: the same arithmetic, without
+        pandas' overhead); columns with missing values take transform().
+        """
+        t = max(0, int(transformation))
+        key = (variable, t, float(shape))
+        # tied to the predictors table: a new one (initialize_predictors(),
+        # e.g. the simulator's other sample sets) starts a new cache
+        pred = self._predictors
+        owner, cache = self.__dict__.get("_transform_cache", (None, None))
+        if owner is not pred:
+            cache = {}
+            self._transform_cache = (pred, cache)
+        y = cache.get(key)
+        if y is None:
+            col = self._predictors[variable]
+            x = col.to_numpy(dtype=float)
+            v = (None if np.isnan(x).any()
+                 else trans.transform01_values(x, t, shape))
+            y = (self.transform(col, transformation, shape) if v is None
+                 else pd.Series(v, index=col.index, name=col.name))
+            # about 16 MB of cached values at most
+            if len(cache) >= max(64, 2_000_000 // max(len(x), 1)):
+                cache.clear()
+            cache[key] = y
+        return y
+
     def evaluate(self, individual):
         """
         Evaluates the fitness of a given model represented by an individual.
@@ -1105,8 +1137,8 @@ class ResistanceNetwork:
         first = True
         for i, variable in enumerate(self._predictors.columns):
             if config[0::self.num_attributes][i] == 1:
-                var = self.transform(
-                    self._predictors[variable],
+                var = self._transformed(
+                    variable,
                     config[2::self.num_attributes][i],
                     config[3::self.num_attributes][i]
                 )
