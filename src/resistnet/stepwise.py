@@ -630,9 +630,11 @@ def hump_check(sc, m, variables=None, log=_quiet):
 def write_selection(res, info, prefix, net, sc):
     """
     <prefix>.selection.json (everything), <prefix>.selected.tsv (the
-    selected model: one row per variable) and
+    selected model: one row per variable),
     <prefix>.selected.edgeResistance.tsv (each reach's resistance under the
-    selected model).
+    selected model, over its length and per km) and
+    <prefix>.selected.modelSpec.json (the selected model in modelSpec.json's
+    format, for resistnet.predict and the report).
     """
     import pandas as pd
     m = res["model"]
@@ -644,6 +646,7 @@ def write_selection(res, info, prefix, net, sc):
                evaluations=res["evaluations"], seconds=res["seconds"])
     if "alternatives" in res:
         out["alternatives"] = res["alternatives"]
+        out["alternatives_within"] = ALT
     if "hump_check" in res:
         out["hump_check"] = res["hump_check"]
     with open(f"{prefix}.selection.json", "w") as fh:
@@ -657,10 +660,18 @@ def write_selection(res, info, prefix, net, sc):
     tab["aic"] = m.aic
     tab["likelihood"] = info.get("likelihood")
     tab.to_csv(f"{prefix}.selected.tsv", sep="\t", index=False)
-    e = sc.resistances(m.spec, m.K)
+    e = np.asarray(sc.resistances(m.spec, m.K), float)
     pd.DataFrame({net.reachid_col: list(net._predictors.index),
-                  "resistance": e}).to_csv(
+                  "resistance": e,
+                  "resistance_per_km": e / sc.lengths}).to_csv(
         f"{prefix}.selected.edgeResistance.tsv", sep="\t", index=False)
+    spec = net.model_spec(sc.ind(m.spec, m.K))
+    spec.update(rank=1, aic=float(m.aic), likelihood=info.get("likelihood"))
+    with open(f"{prefix}.selected.modelSpec.json", "w") as fh:
+        json.dump({"format": "resistnet model specification", "version": 1,
+                   "reachid_col": net.reachid_col,
+                   "length_col": net.length_col, "models": [spec]},
+                  fh, indent=1)
 
 
 def start_model(hof_file, cols):
@@ -683,10 +694,11 @@ def run_selection(net, prefix, likelihood="locus", thr=6.0,
     Stepwise selection after a TPE search of the resistance model: from
     the search's best model (<prefix>.HallOfFame.tsv) and from distance
     alone, under the chosen network likelihood; writes
-    <prefix>.selection.json / .selection.log, <prefix>.selected.tsv and
-    <prefix>.selected.edgeResistance.tsv. transforms: the transformation
-    codes searched (None: all, 0-8; the CLI passes --transforms, whose
-    default is monotone, params.MONOTONE).
+    <prefix>.selection.json / .selection.log, <prefix>.selected.tsv,
+    <prefix>.selected.edgeResistance.tsv and
+    <prefix>.selected.modelSpec.json (write_selection()). transforms: the
+    transformation codes searched (None: all, 0-8; the CLI passes
+    --transforms, whose default is monotone, params.MONOTONE).
 
     Returns:
         dict: select()'s result, or None if selection does not apply.

@@ -5,9 +5,12 @@ and, with --model all or both, of their comparison.
 
 The report is built only from the run's output files (each figure from a
 table the run writes), so it can be rebuilt with reportResistnet.py, and
-the same tables can feed other reports (e.g. MultiQC).
+the same tables can feed other reports (e.g. MultiQC). For the standard
+model, the stepwise selection's model (selection.json and the selected.*
+files) comes first, then the TPE search's.
 """
 import html
+import json
 import os
 import pickle
 import re
@@ -103,6 +106,13 @@ def _read(path, **kw):
             else None)
 
 
+def _read_json(path):
+    if not os.path.exists(path):
+        return None
+    with open(path) as fh:
+        return json.load(fh)
+
+
 def describe(row, variables, samc):
     """A Hall of Fame model's description, from its row alone."""
     parts = []
@@ -164,6 +174,9 @@ class RunOutputs:
         self.edges = {w: _read(f"{prefix}.Model-{w}.{kind}.tsv",
                                na_values="NA")
                       for w in ("Average", "Best")}
+        # The stepwise selection (standard model), if it ran
+        self.selection = _read_json(f"{prefix}.selection.json")
+        self.selected_edges = _read(f"{prefix}.selected.edgeResistance.tsv")
         self.reach_values = pd.DataFrame()
         self.geometry = self._geometry()
 
@@ -484,16 +497,17 @@ def _log_ticks(lo, hi):
     return ticks
 
 
-def fig_response(run):
+def fig_response(run, path=None):
     """
     How the best model's resistance responds to each of its variables (as
     ResistanceGA's Plot.trans): the resistance per km due to that variable
     (1 + (K - 1) x its weight share x its 0-1 value; the same for the
     standard model and SAMC), against its raw values over its range in the
-    network, from the model's specification (modelSpec.json); the
-    network's reaches are marked on each curve.
+    network, from the model's specification (modelSpec.json, or path: e.g.
+    the selected model's, selected.modelSpec.json); the network's reaches
+    are marked on each curve.
     """
-    path = f"{run.prefix}.modelSpec.json"
+    path = path or f"{run.prefix}.modelSpec.json"
     if not os.path.exists(path):
         return None
     from resistnet.predict import load_spec, variable_values
@@ -870,12 +884,127 @@ def _kind(run):
     return "samc" if run.samc else "km"
 
 
+def _spec_text(spec, K):
+    """A selected model's description, from {variable: [w, t, s]} and K."""
+    if not spec:
+        return "distance alone (no variable)"
+    row = {"max_resistance": K}
+    for v, (w, t, sh) in spec.items():
+        row.update({v: 1, f"{v}_weight": w, f"{v}_trans": t,
+                    f"{v}_shape": sh})
+    return describe(pd.Series(row), list(spec), samc=False)
+
+
+def _distance_aic(sel):
+    """AIC of distance alone under the selection's likelihood (the
+    distance start of its search), or None."""
+    for step in (sel.get("paths") or {}).get("distance", []):
+        if step.get("step") == "start" and "aic" in step:
+            return float(step["aic"])
+    return None
+
+
+def _selection_parts(run):
+    """The stepwise selection's model (standard model), as HTML parts;
+    [] if the selection did not run."""
+    sel = run.selection
+    if not sel or "model" not in sel:
+        return []
+    thr = float(sel.get("thr", 6.0))
+    lik = sel.get("likelihood", "network")
+    model = sel["model"]
+    spec = model.get("spec") or {}
+    aic = float(sel.get("aic", model.get("aic")))
+    parts = [
+        "<h3>Selected model</h3><p>The stepwise selection (see the README, "
+        f"Variable selection) chose this model under the {html.escape(lik)} "
+        "likelihood, which accounts for pairs of sites sharing reaches: "
+        f"it minimises AIC + {thr:g} per variable, from the TPE search's "
+        "best model and from distance alone. In simulations it found the "
+        "true variables far more often than the TPE search's best model "
+        "(further below), which is scored by MLPE's AIC and often held "
+        "variables with no effect. Its AIC is not comparable with the "
+        "Hall of Fame's.</p>"]
+    cards = [("Selected model", html.escape(_spec_text(spec, model.get("K"))),
+              f"{html.escape(lik)} likelihood; threshold {thr:g} AIC per "
+              "variable"),
+             ("AIC", _fmt(aic), f"under the {html.escape(lik)} likelihood")]
+    dist = _distance_aic(sel)
+    if dist is not None and spec:
+        cards.append(("vs distance alone", _fmt(dist - aic, 1),
+                      "AIC better (positive), same likelihood"))
+    drops = sel.get("drop_costs") or {}
+    if drops:
+        cards.append(("Cost of dropping",
+                      " · ".join(f"{html.escape(v)} {float(c):.1f}"
+                                 for v, c in drops.items()),
+                      f"AIC; each must exceed {thr:g} to stay"))
+    alt = sel.get("alternatives")
+    within = float(sel.get("alternatives_within", 4.0))
+    if alt is not None:
+        n = len(alt)
+        cards.append(("Close alternatives",
+                      f"{n} other model{'s' if n > 1 else ''}" if n
+                      else "none",
+                      f"within {within:g} of the selection's criterion "
+                      f"(AIC + {thr:g} per variable)"))
+    parts.append(_cards(cards))
+    if alt:
+        parts.append(
+            "<p>Close alternatives: other sets of variables fitted during "
+            f"the search whose criterion is within {within:g} of the "
+            "selection's. The data do not separate them from the selection "
+            "by much; a set the search did not fit cannot be listed.</p>")
+        tab = pd.DataFrame({
+            "model": [" + ".join(a["vars"]) or "distance alone"
+                      for a in alt],
+            "aic": [float(a["aic"]) for a in alt],
+            "delta": [float(a["delta"]) for a in alt]})
+        parts.append(_table(tab, {"model": "Variables", "aic": "AIC",
+                                  "delta": "Criterion − selection's"},
+                            numeric={"aic", "delta"}))
+    hc = sel.get("hump_check")
+    if hc:
+        big = {v: x for v, x in hc.items() if float(x["gain"]) >= thr}
+        if big:
+            how = {"add": "added", "swap": "as its transformation"}
+            desc = ", ".join(
+                f"{html.escape(v)} ({how.get(x['kind'], x['kind'])}: "
+                f"{float(x['gain']):.1f})" for v, x in big.items())
+            parts.append(
+                "<p><b>Hump check:</b> with a humped (Ricker-family) "
+                f"transformation, {desc} would improve the selected model's "
+                f"AIC by at least the threshold ({thr:g}). The "
+                "transformations searched cannot express an effect "
+                "strongest (or weakest) at intermediate values; if one is "
+                "plausible, rerun with --transforms all.</p>")
+        else:
+            v, x = max(hc.items(), key=lambda i: float(i[1]["gain"]))
+            parts.append(
+                "<p>Hump check: no humped (Ricker-family) transformation "
+                f"improved the selected model's AIC by {thr:g} or more "
+                f"(largest gain {float(x['gain']):.1f}, "
+                f"{html.escape(v)}).</p>")
+    response = fig_response(run, f"{run.prefix}.selected.modelSpec.json")
+    if response is not None:
+        parts.append("<p>The selected model's response to each variable: "
+                     "the resistance per km it adds over the variable's "
+                     "range in this network (1 = distance alone), as "
+                     "ResistanceGA's Plot.trans. Dots are this network's "
+                     "reaches.</p>")
+        parts.append(_panel(response))
+    return parts
+
+
 def _model_section(run):
     """The section of one model's run."""
     hof = run.models
     best = hof.iloc[0]
     kept = int(hof["kept"].sum())
-    cards = [("Best model", html.escape(best["model"]), ""),
+    selection = _selection_parts(run)
+    cards = [("TPE search's best model" if selection else "Best model",
+              html.escape(best["model"]), "scored by MLPE's AIC"
+              if selection else ""),
              ("AIC", _fmt(float(best["aic"])),
               f"marginal R² {_fmt(float(best['r2m']), 3)}")]
     if "delta_aic_distance" in hof:
@@ -894,7 +1023,13 @@ def _model_section(run):
     cards.append(("Hall of Fame", f"{len(hof)} models",
                   f"{kept} kept for model averaging; from "
                   f"{int(hof['chains'].sum())} chains"))
-    parts = [f"<p>{HOW_IT_WORKS[_kind(run)]}</p>", _cards(cards)]
+    parts = [f"<p>{HOW_IT_WORKS[_kind(run)]}</p>"] + selection
+    if selection:
+        parts.append("<h3>TPE search (MLPE)</h3><p>The search's best model, "
+                     "its Hall of Fame and model averaging, scored by MLPE's "
+                     "AIC as in ResistanceGA. Below, \"best model\" is this "
+                     "search's.</p>")
+    parts.append(_cards(cards))
 
     if run.null is not None:
         ref = run.null.copy()
@@ -971,6 +1106,10 @@ def _model_section(run):
         parts.append(_panel(fig_pairwise(run)))
     if run.geometry and any(e is not None for e in run.edges.values()):
         layers = {}
+        se = run.selected_edges
+        if se is not None and "resistance_per_km" in se:
+            layers["Selected model: resistance"] = \
+                se.set_index(se.columns[0])["resistance_per_km"]
         for which in ("Average", "Best"):
             e = run.edges[which]
             if e is not None and "Resistance" in e:
@@ -981,7 +1120,9 @@ def _model_section(run):
         fig = fig_map(run, layers, "Resistance per km", log=True)
         note = ("Resistance per km of each reach (1 = distance alone, up "
                 "to the model's maximum K; colours on a log scale; choose "
-                "the model average or the best model in the menu).")
+                + ("the selected model, " if "Selected model: resistance"
+                   in layers else "")
+                + "the model average or the best model in the menu).")
         if run.samc:
             note += (" The flow term, if any, acts on top of it, the same "
                      "per km everywhere.")

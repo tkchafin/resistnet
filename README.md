@@ -578,10 +578,11 @@ Choosing the candidates: genetic resistance reflects how many animals live in a 
 Outputs (in the resistance model's folder):
 
 * `$out.selected.tsv`: the selected model, one row per variable (weight, transform, shape, and the AIC cost of dropping it), with its maximum resistance per km, AIC and likelihood;
-* `$out.selected.edgeResistance.tsv`: each reach's resistance under the selected model;
+* `$out.selected.edgeResistance.tsv`: each reach's resistance under the selected model (`resistance`, over the reach's length, and `resistance_per_km`);
+* `$out.selected.modelSpec.json`: the selected model in `$out.modelSpec.json`'s format, to apply it to another network with `predictResistnet.py`;
 * `$out.selection.json` and `$out.selection.log`: the search (both starts' paths and ends, every step's AIC changes, tau and eta, the shrinkage of S), the close alternatives and, without the Ricker family, the hump check (see `--transforms` under [Optimisation parameters](#opt_params)).
 
-The Hall of Fame, model-averaged outputs and the report remain those of the TPE search under MLPE. Selection is not run with `--fixWeight` or `--fixShape`, and applies to the standard model only (not yet to SAMC or the coalescent model). In the simulation study (50 sites, 10 candidate variables, all nine transformations, one core of a laptop busy with other runs), a full selection took from half a minute to 22 minutes (median 3) with all nine transformations, and up to 5 minutes (median 1.3) with `monotone`.
+The Hall of Fame and the model-averaged outputs remain those of the TPE search under MLPE. The report shows the selected model first (its variables, AIC, the cost of dropping each, the close alternatives, the hump check, its response to each variable and a map of its resistances), then the TPE search's. Selection is not run with `--fixWeight` or `--fixShape`, and applies to the standard model only (not yet to SAMC or the coalescent model). In the simulation study (50 sites, 10 candidate variables, all nine transformations, one core of a laptop busy with other runs), a full selection took from half a minute to 22 minutes (median 3) with all nine transformations, and up to 5 minutes (median 1.3) with `monotone`.
 
 ```
   --likelihood {locus,reach,mlpe}
@@ -658,7 +659,7 @@ Checks: Lundgren & Ralph's own R code gives the same coalescence times (to 1e-12
 
 ### Interactive report <a name="html_report"></a>
 
-Every run also writes an interactive HTML report, `DIR/NAME/NAME.report.html` (for `-o DIR/NAME`), with Plotly figures of each model's results: the best model and reference models, the Hall of Fame, the variables' importance (and, for the standard model, distance's share of the best model's resistance per km), the best model's response to each variable (as ResistanceGA's `Plot.trans`, with the network's reaches marked), the fit to the genetic distances (hover for each pair of sites), and a map of the network coloured by the model-averaged or best model's resistances per km (on a log scale; or, for SAMC, the probabilities of moving downstream and upstream), with the sampling sites; and, with `--model all` or `--model both`, the comparison of the models. The report works offline (one file, about 5 MB), and is built only from the run's output files, so it can be rebuilt (e.g. after editing them) with:
+Every run also writes an interactive HTML report, `DIR/NAME/NAME.report.html` (for `-o DIR/NAME`), with Plotly figures of each model's results: for the standard model, the stepwise selection's model (see [Variable selection](#selection)); the TPE search's best model and reference models, the Hall of Fame, the variables' importance (and, for the standard model, distance's share of the best model's resistance per km), the best model's response to each variable (as ResistanceGA's `Plot.trans`, with the network's reaches marked), the fit to the genetic distances (hover for each pair of sites), and a map of the network coloured by the selected, model-averaged or best model's resistances per km (on a log scale; or, for SAMC, the probabilities of moving downstream and upstream), with the sampling sites; and, with `--model all` or `--model both`, the comparison of the models. The report works offline (one file, about 5 MB), and is built only from the run's output files, so it can be rebuilt (e.g. after editing them) with:
 
 ```
 reportResistnet.py -o DIR/NAME
@@ -864,6 +865,8 @@ Each run writes `$out.modelSpec.json`, giving every Hall of Fame model (best fir
 ```
 predictResistnet.py -s other_watershed.shp -m out/resistance/out.modelSpec.json -o other
 ```
+
+The stepwise selection's model (see [Variable selection](#selection)) is written in the same format, as `$out.selected.modelSpec.json`, and is applied the same way (`-m out/resistance/out.selected.modelSpec.json`).
 
 Because every rescaling uses the fitted network's ranges, a reach with the same values as a reach of the fitted network gets the same result. Values outside those ranges are clamped to them (with a warning giving the share of reaches affected for each variable), so predictions far outside the fitted network's conditions are flat rather than extrapolated. The variables' combined value is a weighted mean of their clamped values, so it is always within range. If most reaches are affected, the predicted values barely differ from each other. Variables whose ranges are tied to position in the watershed (e.g. `DIST_DN_KM`, the distance to the sea) rarely overlap between watersheds, so models using them transfer poorly; the SAMC flow rate is per km and transfers as it is. Models are applied reach by reach: if the fitted network merged reaches into longer segments (e.g. the `EDGE_ID` segments of `autoStreamTree` outputs), their values were aggregated over those segments.
 

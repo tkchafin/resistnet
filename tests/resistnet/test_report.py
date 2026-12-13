@@ -116,3 +116,83 @@ def test_duplicates_per_km_merged(tmp_path):
     assert len(models) == 2
     assert models.iloc[0]["chains"] == 2
     assert abs(models.iloc[0]["akaike_weight"] - 0.98) < 1e-12
+
+
+def test_report_selected_model(tmp_path):
+    # With the stepwise selection's outputs, the report shows the selected
+    # model first (cards, close alternatives, hump check, response curves,
+    # a map layer), then the TPE search's; without them, as before
+    import json
+    import shutil
+    import resistnet
+    from resistnet.report import _selection_parts, build_report
+    src = os.path.join(os.path.dirname(resistnet.__file__), "data",
+                       "example_output", "resistance")
+    out = tmp_path / "nmt"
+    shutil.copytree(src, out / "resistance")
+    prefix = str(out / "resistance" / "nmt")
+    with open(build_report(str(out), verbose=False)) as fh:
+        page = fh.read()
+    assert "<h3>Selected model</h3>" not in page
+    assert "<h3>TPE search (MLPE)</h3>" not in page
+
+    # The selection's files, as stepwise.write_selection() writes them
+    # (here with the Hall of Fame's best model)
+    with open(f"{prefix}.modelSpec.json") as fh:
+        spec = json.load(fh)
+    spec["models"] = spec["models"][:1]
+    m = spec["models"][0]
+    with open(f"{prefix}.selected.modelSpec.json", "w") as fh:
+        json.dump(spec, fh)
+    v = list(m["variables"])[0]
+    var = m["variables"][v]
+    sel = {"likelihood": "locus", "thr": 6.0, "aic": -580.0,
+           "selected": [v], "drop_costs": {v: 16.2},
+           "model": {"vars": [v], "aic": -580.0, "K": m["max_resistance"],
+                     "spec": {v: [1.0, var["transform"], var["shape"]]}},
+           "paths": {"distance": [{"step": "start", "vars": [],
+                                   "aic": -570.0}]},
+           "alternatives": [{"vars": ["a", "b"], "aic": -581.0,
+                             "delta": 3.5}],
+           "alternatives_within": 4.0,
+           "hump_check": {"a": {"gain": 7.5, "kind": "add",
+                                "spec": [0.5, 2, 1.0]},
+                          v: {"gain": -1.0, "kind": "swap",
+                              "spec": [1.0, 3, 2.0]}}}
+    with open(f"{prefix}.selection.json", "w") as fh:
+        json.dump(sel, fh)
+    edges = pd.read_csv(f"{prefix}.Model-Best.ResistanceEdges.tsv",
+                        sep="\t")
+    pd.DataFrame({"HYRIV_ID": edges["EDGE_ID"],
+                  "resistance": edges["Resistance"] * 2.0,
+                  "resistance_per_km": edges["Resistance"]}).to_csv(
+        f"{prefix}.selected.edgeResistance.tsv", sep="\t", index=False)
+    with open(build_report(str(out), verbose=False)) as fh:
+        page = fh.read()
+    assert page.index("<h3>Selected model</h3>") < \
+        page.index("<h3>TPE search (MLPE)</h3>")
+    assert "TPE search&#x27;s best model" in page
+    assert "locus likelihood" in page
+    assert ">10.0<" in page                         # vs distance alone
+    assert f"{v} 16.2" in page                      # cost of dropping
+    assert "<td class=\"\">a + b</td>" in page      # close alternatives
+    assert ">1 other model<" in page
+    assert "<b>Hump check:</b>" in page and "a (added: 7.5)" in page
+    assert "The selected model's response" in page
+    assert "Selected model: resistance" in page     # map layer
+
+    # A hump check without a gain of thr; no close alternative; distance
+    # alone selected
+    run = RunOutputs(prefix, "resistance")
+    run.selection["hump_check"]["a"]["gain"] = 2.0
+    run.selection["alternatives"] = []
+    text = "".join(_selection_parts(run))
+    assert "no humped (Ricker-family) transformation" in text
+    assert "largest gain 2.0, a" in text
+    assert "<td class=\"\">a + b</td>" not in text
+    assert ">none<" in text
+    run.selection["model"]["spec"] = {}
+    run.selection["drop_costs"] = {}
+    text = "".join(_selection_parts(run))
+    assert "distance alone (no variable)" in text
+    assert "vs distance alone" not in text
