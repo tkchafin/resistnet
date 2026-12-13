@@ -27,6 +27,12 @@ its likely stand-ins), then a two-move check: two variables dropped together
 (a pair can each cost more than thr to drop and less than 2 thr together),
 or a variable dropped and another swapped (a stand-in can be held in place
 by an extra variable when neither move helps alone).
+
+When the transformations searched exclude the Ricker family (the default,
+--transforms monotone), a hump check follows (hump_check()): each candidate's
+AIC gain with a humped (Ricker-family) transformation, added to the
+selected model or in place of a selected variable's own. It changes nothing
+in the selection; a gain of at least thr is reported as a note.
 """
 import json
 import time
@@ -35,6 +41,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 TRANS = range(9)
+RICKER = (1, 2, 3, 4)   # the Ricker family: humped (or U-shaped) forms
 LW = (np.log(1e-3), 0.0)            # log weight
 LS = (0.0, np.log(15.0))            # log shape
 LK = (np.log(1.0001), np.log(1000.0))   # log K (upper: the network's
@@ -513,6 +520,61 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
                 seconds=round(time.time() - t0))
 
 
+def _ricker_swap(sc, m, v):
+    """m with v's transformation replaced by the best Ricker-family one
+    (v's weight and shape screened from three starting shapes, then
+    everything refitted)"""
+    best = None
+    for t in RICKER:
+        for s0 in (1.5, 3.0, 6.0):
+            sp = dict(m.spec)
+            sp[v] = (m.spec[v][0], t, s0)
+            c = polish(sc, sp, m.K, free=[v], maxfev=400)
+            if best is None or c.aic < best.aic:
+                best = c
+    return polish(sc, best.spec, best.K)
+
+
+def hump_check(sc, m, variables=None, log=_quiet):
+    """
+    After a selection without the Ricker family: each candidate's AIC gain
+    with a humped (Ricker-family) transformation, added to the selected
+    model m if not in it ("add"), or in place of its own transformation if
+    it is ("swap"; weights, shapes and K refitted). Nothing in the
+    selection changes. A gain of at least the selection's threshold means
+    that, with the Ricker family searched (--transforms all), the variable
+    would enter (or keep a humped form).
+
+    Args:
+        sc: a network_likelihood scorer.
+        m (Model): the selected model (full score).
+        variables (list, optional): candidates (default all of the
+            network's).
+        log (callable): progress messages.
+
+    Returns:
+        dict: {variable: {"gain", "kind", "spec"}}, largest gain first.
+    """
+    V = list(variables) if variables is not None else list(sc.cols)
+    saved = getattr(sc, "transforms", None)
+    out = {}
+    try:
+        sc.transforms = RICKER
+        for v in V:
+            if v in m.spec:
+                c, kind = _ricker_swap(sc, m, v), "swap"
+            else:
+                c, kind = add_var(sc, m, v), "add"
+            w, t, s = c.spec[v]
+            out[v] = dict(gain=round(m.aic - c.aic, 2), kind=kind,
+                          spec=[round(w, 4), int(t), round(s, 3)])
+            log(f"hump check: {v} ({kind}, transform {int(t)}, shape "
+                f"{s:.2f}): AIC {c.aic - m.aic:+.2f}")
+    finally:
+        sc.transforms = saved
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]["gain"]))
+
+
 def write_selection(res, info, prefix, net, sc):
     """
     <prefix>.selection.json (everything), <prefix>.selected.tsv (the
@@ -528,6 +590,8 @@ def write_selection(res, info, prefix, net, sc):
                model=m.dump(), ends=res["ends"], stages=res["stages"],
                paths=res["paths"],
                evaluations=res["evaluations"], seconds=res["seconds"])
+    if "hump_check" in res:
+        out["hump_check"] = res["hump_check"]
     with open(f"{prefix}.selection.json", "w") as fh:
         json.dump(out, fh, indent=1)
     rows = [dict(variable=v, weight=x[0], transform=int(x[1]), shape=x[2],
@@ -596,6 +660,23 @@ def run_selection(net, prefix, likelihood="locus", thr=6.0,
             log(f"Transformations searched: {', '.join(map(str, codes(sc)))}")
         spec0, K0 = start_model(f"{prefix}.HallOfFame.tsv", sc.cols)
         res = select(sc, spec0, K0, thr=thr, log=log)
+        if not set(codes(sc)) & set(RICKER):
+            log("== hump check (Ricker-family transformations, not "
+                "searched above)")
+            hc = hump_check(sc, res["model"], log=log)
+            res["hump_check"] = hc
+            big = {v: x for v, x in hc.items() if x["gain"] >= thr}
+            if big:
+                how = {"add": "added", "swap": "as its transformation"}
+                desc = ", ".join(
+                    f"{v} ({how[x['kind']]}: AIC -{x['gain']:.1f})"
+                    for v, x in big.items())
+                log(f"Note: with a humped (Ricker-family) transformation, "
+                    f"{desc} would improve the selected model by at least "
+                    f"the threshold ({thr:g}). The transformations "
+                    "searched cannot express an effect strongest (or "
+                    "weakest) at intermediate values; if one is plausible, "
+                    "rerun with --transforms all.")
         write_selection(res, info, prefix, net, sc)
     finally:
         logf.close()

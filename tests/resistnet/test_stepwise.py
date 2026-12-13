@@ -214,3 +214,49 @@ def test_run_selection_skips_fixed_shapes(net, tmp_path):
         assert sw.run_selection(net, str(tmp_path / "x")) is None
     finally:
         net.fixShape = False
+
+
+def test_hump_check():
+    # "a" pays only with transform 2 (a Ricker form), so a monotone
+    # selection cannot take it and the hump check finds it; "b" pays only
+    # with its monotone form, so a Ricker form in its place loses its gain
+    from resistnet.params import MONOTONE
+    sc = FakeScorer({"a": 20.0, "b": 8.0, "c": 0.0},
+                    {"a": 2, "b": 5, "c": 0})
+    sc.transforms = MONOTONE
+    r = sw.select(sc, {}, 5.0, thr=6.0, log=lambda s: None)
+    assert r["model"].vars() == ("b",)
+    hc = sw.hump_check(sc, r["model"])
+    assert list(hc)[0] == "a"
+    assert hc["a"]["kind"] == "add" and hc["a"]["spec"][1] == 2
+    assert hc["a"]["gain"] == pytest.approx(20.0, abs=0.2)
+    assert hc["b"]["kind"] == "swap" and hc["b"]["spec"][1] in sw.RICKER
+    assert hc["b"]["gain"] == pytest.approx(-8.0, abs=0.2)
+    assert hc["c"]["gain"] < 0.2
+    assert sc.transforms == MONOTONE        # restored
+
+
+def test_run_selection_hump_check(net, tmp_path):
+    # only without the Ricker family; the bundled network's distances were
+    # simulated under a Ricker form (transform 3)
+    from resistnet.params import MONOTONE
+    prefix = str(tmp_path / "x")
+    pd.DataFrame([{"fitness": 1.0, "max_resistance": 10.0, "dor_pc_pva": 1,
+                   "dor_pc_pva_weight": 1.0, "dor_pc_pva_trans": 5,
+                   "dor_pc_pva_shape": 2.0}]).to_csv(
+        f"{prefix}.HallOfFame.tsv", sep="\t", index=False)
+    res = sw.run_selection(net, prefix, likelihood="reach", thr=6.0,
+                           verbose=False, transforms=MONOTONE)
+    out = json.load(open(f"{prefix}.selection.json"))
+    assert list(out["hump_check"]) == ["dor_pc_pva"]
+    hc = out["hump_check"]["dor_pc_pva"]
+    assert hc["kind"] == ("swap" if "dor_pc_pva" in res["model"].spec
+                          else "add")
+    assert hc["spec"][1] in sw.RICKER and hc["gain"] > 0
+    log = open(f"{prefix}.selection.log").read()
+    assert "hump check" in log
+    assert ("Note: with a humped" in log) == (hc["gain"] >= 6.0)
+    # all transformations: no check
+    sw.run_selection(net, prefix, likelihood="reach", thr=6.0,
+                     verbose=False)
+    assert "hump_check" not in json.load(open(f"{prefix}.selection.json"))
