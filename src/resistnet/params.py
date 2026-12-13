@@ -210,14 +210,15 @@ class parseArgs:
             help='Minimum weight parameter'
         )
         parser.add_argument(
-            '--transforms', type=str, default='all',
+            '--transforms', type=str, default='monotone',
+            action=_Given,
             help=('Transformations searched (TPE search, --gridSearch and '
-                  'the stepwise selection): all (none and the eight Ricker '
-                  'and monomolecular forms, as ResistanceGA\'s select.trans '
-                  '"A"), monotone (none and the four monomolecular forms, '
-                  'close to ResistanceGA\'s default "M": no Ricker humps), '
-                  'or a comma-separated list of codes 0-8 (see the Hall of '
-                  'Fame)')
+                  'the stepwise selection): monotone (none and the four '
+                  'monomolecular forms, as ResistanceGA\'s default '
+                  'select.trans "M"; no Ricker humps), all (none '
+                  'and the eight Ricker and monomolecular forms, as '
+                  'ResistanceGA\'s "A"), or a comma-separated list of codes '
+                  '0-8 (see the Hall of Fame)')
         )
 
         # Variable selection under the network likelihood (resistance model)
@@ -410,10 +411,11 @@ class parseArgs:
             parser.error("--min_mac must be at least 0")
         if self.select_thr < 0:
             parser.error("--select_thr must be at least 0")
-        self.transform_codes = transform_codes(self.transforms, parser)
-        if self.transform_codes is not None and self.fixShape:
+        if getattr(self, "transforms_given", False) and self.fixShape:
             parser.error("--transforms has no effect with --fixShape "
                          "(no transformations)")
+        self.transform_codes = (None if self.fixShape else
+                                transform_codes(self.transforms, parser))
         if self.max_resist <= 1:
             parser.error("--max_resist must be greater than 1")
         if self.fix_resist is not None and self.fix_resist < 1:
@@ -452,6 +454,16 @@ class parseArgs:
 
 
 MONOTONE = (0, 5, 6, 7, 8)
+
+
+class _Given(argparse.Action):
+    """Store the value and record that the option was given (the
+    default of --transforms applies with --fixShape; a value given is an
+    error there)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        setattr(namespace, self.dest + "_given", True)
 
 
 def transform_codes(value, parser=None):
