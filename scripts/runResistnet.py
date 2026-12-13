@@ -145,7 +145,11 @@ def main():
             if params.likelihood == "reach" and params.likelihood_default:
                 print("  No per-locus data (--vcf or --locus_components): "
                       "the noise covariance cannot be measured, so the "
-                      "selection uses the reach effect alone.")
+                      "selection uses the reach effect alone.\n"
+                      "  In simulations this kept false variables as rare "
+                      "as with per-locus data, but found both of two true "
+                      "variables\n  about half as often; give --vcf or "
+                      "--locus_components if you have them.")
             print()
             run_selection(network, prefix, likelihood=params.likelihood,
                           thr=params.select_thr,
