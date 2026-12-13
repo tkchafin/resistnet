@@ -121,6 +121,39 @@ def test_select_pair_drop():
     assert any("two-move check: -a -b" in s for s in msgs)
 
 
+def test_select_alternatives():
+    # the pair drop's case: distance alone is selected (criterion 100); the
+    # pair {a, b} (102.8) and each alone (103.8) are close alternatives;
+    # c and d (106) are not
+    sc = SetScorer({"a": 2.2, "b": 2.2, "ab": 9.2, "c": 0.0, "d": 0.0})
+    msgs = []
+    r = sw.select(sc, {"a": (1.0, 0, 3.0), "b": (1.0, 0, 3.0)}, 20.0,
+                  thr=6.0, log=msgs.append)
+    assert r["model"].vars() == ()
+    alt = r["alternatives"]
+    assert [a["vars"] for a in alt] == [["a", "b"], ["a"], ["b"]] or \
+        [a["vars"] for a in alt] == [["a", "b"], ["b"], ["a"]]
+    assert alt[0]["delta"] == pytest.approx(2.8, abs=0.05)
+    assert alt[1]["delta"] == pytest.approx(3.8, abs=0.05)
+    assert all(a["delta"] >= 0 for a in alt)
+    assert any("close alternatives" in s and "a + b (+2.80)" in s
+               for s in msgs)
+    assert sc.seen is None                  # recording stops with select()
+    m = sw.Model({}, 1.0, 100.0)
+    seen = {("a",): sw.Model({"a": (1.0, 0, 3.0)}, 20.0, 96.0),
+            ("b",): sw.Model({"b": (1.0, 0, 3.0)}, 20.0, 99.0),
+            (): sw.Model({}, 1.0, 100.0)}
+    assert sw.alternatives(m, seen, 6.0) == [
+        dict(vars=["a"], aic=96.0, delta=2.0)]
+    assert sw.alternatives(m, seen, 6.0, within=6.0)[1]["vars"] == ["b"]
+    # a clear selection: nothing close
+    sc = FakeScorer({"a": 20.0, "b": 0.0}, {"a": 2, "b": 0})
+    msgs = []
+    r = sw.select(sc, {}, 5.0, thr=6.0, log=msgs.append)
+    assert r["model"].vars() == ("a",) and r["alternatives"] == []
+    assert not any("close alternatives" in s for s in msgs)
+
+
 def test_select_both_ends_rethresholded():
     # threshold 2: the TPE start ends at the truth {a, b} (criterion 86),
     # distance alone at {a, c, d} (83, lower; each of its variables costs
@@ -200,6 +233,8 @@ def test_run_selection_outputs(net, tmp_path):
     out = json.load(open(f"{prefix}.selection.json"))
     assert out["selected"] == ["dor_pc_pva"]
     assert out["likelihood"] == "reach"
+    assert out["alternatives"] == res["alternatives"]
+    assert all(a["vars"] != ["dor_pc_pva"] for a in out["alternatives"])
     tab = pd.read_csv(f"{prefix}.selected.tsv", sep="\t")
     assert list(tab["variable"]) == ["dor_pc_pva"]
     er = pd.read_csv(f"{prefix}.selected.edgeResistance.tsv", sep="\t")
