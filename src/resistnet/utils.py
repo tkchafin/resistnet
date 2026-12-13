@@ -208,6 +208,39 @@ def scrub_bad_columns(df, variables, verbose=False):
     return cleaned_df, cleaned_variables
 
 
+def skewed_variables(predictors, cut=0.05):
+    """
+    Variables whose median reach lies in the lowest `cut` of their range.
+
+    Transformations act on each variable rescaled to its range in the
+    network (0-10), so for such a variable they can differ much only among
+    its few highest reaches. A variable whose effect should scale with
+    orders of magnitude (discharge, catchment area, population) is then
+    better given on a log scale.
+
+    Args:
+        predictors (pandas.DataFrame): the variables, one row per reach
+            (raw or rescaled: the test is on each column's own range).
+        cut (float): share of the range.
+
+    Returns:
+        dict: {variable: median as a share of its range}, for the variables
+              below `cut`, in column order.
+    """
+    out = {}
+    for v in predictors.columns:
+        x = pd.to_numeric(predictors[v], errors="coerce").dropna()
+        if x.empty:
+            continue
+        lo, hi = float(x.min()), float(x.max())
+        if hi <= lo:
+            continue
+        q = (float(x.median()) - lo) / (hi - lo)
+        if q < cut:
+            out[v] = q
+    return out
+
+
 def read_pickle_network(pik):
     """
     Read a saved network graph (pickle) as an undirected graph, with

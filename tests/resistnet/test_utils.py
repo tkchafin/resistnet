@@ -393,3 +393,24 @@ def test_snap_to_node(sample_graph):
     # Test with invalid position (should raise ValueError)
     with pytest.raises(ValueError):
         utils.snap_to_node(sample_graph, "invalid_pos")
+
+
+def test_skewed_variables():
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({
+        # discharge-like: lognormal, median far below the range's 5%
+        "dis": np.exp(rng.normal(0, 1.5, 200)),
+        "unif": rng.uniform(0, 1, 200),
+        "const": np.ones(200),
+        # median exactly at 5% of the range: not flagged
+        "edge": [0.0] * 50 + [5.0] * 101 + [100.0] * 49,
+    })
+    sk = utils.skewed_variables(df)
+    assert list(sk) == ["dis"]
+    x = df["dis"]
+    assert sk["dis"] == pytest.approx(
+        (x.median() - x.min()) / (x.max() - x.min()))
+    # the same on the rescaled 0-10 values, and none after a log
+    x10 = 10 * (x - x.min()) / (x.max() - x.min())
+    assert list(utils.skewed_variables(x10.to_frame())) == ["dis"]
+    assert utils.skewed_variables(np.log(x).to_frame()) == {}

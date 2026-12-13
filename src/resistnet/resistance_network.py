@@ -185,6 +185,20 @@ class ResistanceNetwork:
         #     variables list
         self._predictors, self.variables = utils.scrub_bad_columns(
             predictors, self.variables, verbose=True)
+        if self.verbose:
+            sk = utils.skewed_variables(self._predictors[self.variables])
+            if sk:
+                print("Note: half of the network's reaches lie in the "
+                      "lowest 5% of the range of "
+                      + ", ".join(f"{v} (median at {100 * q:.1f}%)"
+                                  for v, q in sk.items())
+                      + ". Transformations act on each variable rescaled "
+                      "to 0-10, so for these they can make only a few "
+                      "reaches differ. A variable whose effect should "
+                      "scale with orders of magnitude (e.g. discharge, "
+                      "catchment area, population) is better given on a "
+                      "log scale (see the README, Variable selection).",
+                      flush=True)
         # Print predictors for debugging (optional)
         # print(predictors)
 
