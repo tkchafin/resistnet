@@ -240,7 +240,23 @@ def test_run_selection_outputs(net, tmp_path):
     er = pd.read_csv(f"{prefix}.selected.edgeResistance.tsv", sep="\t")
     assert len(er) == len(net._predictors)
     assert er["resistance"].min() > 0
+    np.testing.assert_allclose(er["resistance_per_km"],
+                               er["resistance"] / net._lengths)
+    assert er["resistance_per_km"].min() >= 1.0 - 1e-9
     assert os.path.getsize(f"{prefix}.selection.log") > 0
+    # The selected model in modelSpec.json's format: applied to this
+    # network's reaches (raw values), it gives the selected resistances
+    from resistnet.predict import load_spec, standard_resistance
+    spec = load_spec(f"{prefix}.selected.modelSpec.json")
+    m = spec["models"][0]
+    assert list(m["variables"]) == ["dor_pc_pva"]
+    assert m["max_resistance"] == pytest.approx(res["model"].K)
+    assert m["likelihood"] == "reach"
+    lo, hi = net._predictor_range["dor_pc_pva"]
+    raw = pd.DataFrame({"dor_pc_pva": lo + (hi - lo) / 10.0
+                        * net._predictors["dor_pc_pva"].to_numpy()})
+    np.testing.assert_allclose(standard_resistance(raw, m),
+                               er["resistance_per_km"], rtol=1e-9)
 
 
 def test_run_selection_skips_fixed_shapes(net, tmp_path):
