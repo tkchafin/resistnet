@@ -33,6 +33,13 @@ When the transformations searched exclude the Ricker family (the default,
 AIC gain with a humped (Ricker-family) transformation, added to the
 selected model or in place of a selected variable's own. It changes nothing
 in the selection; a gain of at least thr is reported as a note.
+
+The selection also lists the close alternatives: every other set of
+variables fitted during the search whose criterion is within ALT of the
+selection's (no extra fits). With few sites or few loci, a pair of true
+variables can lose to distance alone or to one correlated stand-in by a
+small margin; the list shows when the data do not separate the selection
+from such models.
 """
 import json
 import time
@@ -48,6 +55,8 @@ LK = (np.log(1.0001), np.log(1000.0))   # log K (upper: the network's
 #                                         max_resist)
 EPS = 0.1   # an accepted move must lower the criterion by at least this
 NREF = 3    # candidates whose transforms are re-searched before a decision
+ALT = 4.0   # close alternatives: other models within this of the
+#             selection's criterion
 LA = 2.0    # two-move check for variables whose drop costs < thr + LA
 
 
@@ -128,7 +137,13 @@ def polish(sc, spec, K, free=None, maxfev=3000):
         else:
             break
     sp, k = unpack(x)
-    return Model(sp, k, a)
+    m = Model(sp, k, a)
+    seen = getattr(sc, "seen", None)
+    if seen is not None:    # select(): every set of variables fitted
+        key = m.vars()
+        if key not in seen or m.aic < seen[key].aic:
+            seen[key] = m
+    return m
 
 
 def codes(sc):
@@ -444,14 +459,51 @@ def select(sc, start_spec, start_K, variables=None, thr=6.0, log=print):
         dict: selected Model ("model"), the start it came from
               ("from_start"), both first-stage ends ("ends") and their
               selections at thr ("finals"; one if both ends have the same
-              variables), the paths, each stage's selection and the drop
-              cost of each selected variable.
+              variables), the paths, each stage's selection, the drop
+              cost of each selected variable and the close alternatives
+              (alternatives()).
     """
     V = list(variables) if variables is not None else list(sc.cols)
     t0 = time.time()
 
     def lg(s):
         log(f"[{time.time() - t0:6.0f}s] {s}")
+    sc.seen = {}
+    try:
+        res = _select(sc, start_spec, start_K, V, thr, lg)
+    finally:
+        seen, sc.seen = sc.seen, None
+    alt = res["alternatives"] = alternatives(res["model"], seen, thr)
+    if alt:
+        more = f"; and {len(alt) - 8} more" if len(alt) > 8 else ""
+        lg(f"close alternatives (criterion within {ALT:g} of the "
+           f"selection's): " + "; ".join(
+               f"{' + '.join(a['vars']) or 'distance alone'} "
+               f"({a['delta']:+.2f})" for a in alt[:8]) + more)
+    res["seconds"] = round(time.time() - t0)
+    return res
+
+
+def alternatives(m, seen, thr, within=None):
+    """The other sets of variables fitted during a selection whose
+    criterion (AIC + thr per variable) is within `within` (default ALT) of
+    the selected model m's: [{vars, aic, delta}], by delta; each set at its
+    lowest AIC seen (an upper bound on its best fit). The reference is the
+    lower of m's criterion and its own set's lowest seen."""
+    within = ALT if within is None else within
+    own = seen.get(m.vars())
+    ref = criterion(m, thr) if own is None else min(
+        criterion(m, thr), criterion(own, thr))
+    out = [dict(vars=list(k), aic=round(c.aic, 3),
+                delta=round(criterion(c, thr) - ref, 2))
+           for k, c in seen.items()
+           if k != m.vars() and criterion(c, thr) - ref < within]
+    return sorted(out, key=lambda a: a["delta"])
+
+
+def _select(sc, start_spec, start_K, V, thr, lg):
+    """select()'s search (its arguments; lg: its timed log)"""
+    t0 = time.time()
     cache = {}
     corr = sc.net._predictors[V].corr(method="spearman")
     thr0 = min(THR0, thr)
@@ -590,6 +642,8 @@ def write_selection(res, info, prefix, net, sc):
                model=m.dump(), ends=res["ends"], stages=res["stages"],
                paths=res["paths"],
                evaluations=res["evaluations"], seconds=res["seconds"])
+    if "alternatives" in res:
+        out["alternatives"] = res["alternatives"]
     if "hump_check" in res:
         out["hump_check"] = res["hump_check"]
     with open(f"{prefix}.selection.json", "w") as fh:
