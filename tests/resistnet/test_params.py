@@ -172,7 +172,10 @@ def test_transforms_option(value, codes):
         args = parseArgs()
         assert args.transform_codes == codes
     with patch.object(sys, 'argv', ["prog", "--vars", "var1"]):
-        assert parseArgs().transform_codes is None   # default: all
+        # default: monotone (ResistanceGA's default select.trans "M")
+        assert parseArgs().transform_codes == (0, 5, 6, 7, 8)
+    with patch.object(sys, 'argv', ["prog", "--vars", "var1", "--fixShape"]):
+        assert parseArgs().transform_codes is None   # no transformations
 
 
 @pytest.mark.parametrize("extra", [

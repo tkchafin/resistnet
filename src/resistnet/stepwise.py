@@ -567,7 +567,8 @@ def run_selection(net, prefix, likelihood="locus", thr=6.0,
     alone, under the chosen network likelihood; writes
     <prefix>.selection.json / .selection.log, <prefix>.selected.tsv and
     <prefix>.selected.edgeResistance.tsv. transforms: the transformation
-    codes searched (default all, 0-8; --transforms).
+    codes searched (None: all, 0-8; the CLI passes --transforms, whose
+    default is monotone, params.MONOTONE).
 
     Returns:
         dict: select()'s result, or None if selection does not apply.

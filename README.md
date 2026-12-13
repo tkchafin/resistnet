@@ -202,12 +202,12 @@ options:
                         Minimum weight parameter (default: 0.0)
   --transforms TRANSFORMS
                         Transformations searched (TPE search, --gridSearch and
-                        the stepwise selection): all (none and the eight
-                        Ricker and monomolecular forms, as ResistanceGA's
-                        select.trans "A"), monotone (none and the four
-                        monomolecular forms, close to ResistanceGA's default
-                        "M": no Ricker humps), or a comma-separated list of
-                        codes 0-8 (see the Hall of Fame) (default: all)
+                        the stepwise selection): monotone (none and the four
+                        monomolecular forms, as ResistanceGA's default
+                        select.trans "M"; no Ricker humps), all (none and the
+                        eight Ricker and monomolecular forms, as
+                        ResistanceGA's "A"), or a comma-separated list of
+                        codes 0-8 (see the Hall of Fame) (default: monotone)
   --likelihood {locus,reach,mlpe}
                         Resistance model: after the TPE search (scored by
                         MLPE, as ResistanceGA), select the model's variables
@@ -506,21 +506,21 @@ These are also plotted for simple visualisation on the input spatial network, in
                         Minimum weight parameter (default: 0.0)
   --transforms TRANSFORMS
                         Transformations searched (TPE search, --gridSearch and
-                        the stepwise selection): all (none and the eight
-                        Ricker and monomolecular forms, as ResistanceGA's
-                        select.trans "A"), monotone (none and the four
-                        monomolecular forms, close to ResistanceGA's default
-                        "M": no Ricker humps), or a comma-separated list of
-                        codes 0-8 (see the Hall of Fame) (default: all)
+                        the stepwise selection): monotone (none and the four
+                        monomolecular forms, as ResistanceGA's default
+                        select.trans "M"; no Ricker humps), all (none and the
+                        eight Ricker and monomolecular forms, as
+                        ResistanceGA's "A"), or a comma-separated list of
+                        codes 0-8 (see the Hall of Fame) (default: monotone)
   --gridSearch          Run grid-search to find fixed transformations
                         (default: False)
   --transFile TRANSFILE
                         Read fixed transformations from file (default: None)
 ```
 
-For each variable, the search space includes whether it is included in the model, its weight (between `--min_weight` and 1.0), one of the nine transformations listed above, and the transformation shape (a whole number between 1 and `--max_shape`, default 15). Shapes are drawn log-uniformly: on the 0-10 scale, small shapes give the most different curves, while large shapes all give nearly linear ones, so small shapes are tried more often. In simulations, this found a narrow optimum at a small shape (a Ricker with shape 3 on a skewed covariate) in 3 of 4 runs, against 0 of 4 when shapes were drawn uniformly from 1 to 100, and cost nothing when the truth was nearly linear (shape 50). As in ResistanceGA (shapes 0.5-14.5), the default maximum is about 15. `--fixWeight` fixes all weights at 1.0, and `--fixShape` turns off the transformations.
+For each variable, the search space includes whether it is included in the model, its weight (between `--min_weight` and 1.0), one of the transformations given by `--transforms` (by default no transformation and the four monomolecular forms; all nine listed above with `--transforms all`), and the transformation shape (a whole number between 1 and `--max_shape`, default 15). Shapes are drawn log-uniformly: on the 0-10 scale, small shapes give the most different curves, while large shapes all give nearly linear ones, so small shapes are tried more often. In simulations, this found a narrow optimum at a small shape (a Ricker with shape 3 on a skewed covariate) in 3 of 4 runs, against 0 of 4 when shapes were drawn uniformly from 1 to 100, and cost nothing when the truth was nearly linear (shape 50). As in ResistanceGA (shapes 0.5-14.5), the default maximum is about 15. `--fixWeight` fixes all weights at 1.0, and `--fixShape` turns off the transformations.
 
-`--transforms` sets which transformations are searched, in the TPE search, in `--gridSearch` and in the stepwise selection (see [Variable selection](#selection)): `all` (the default: no transformation and the eight Ricker and monomolecular forms, as ResistanceGA's `select.trans = "A"`), `monotone` (no transformation and the four monomolecular forms, codes 0 and 5-8; close to ResistanceGA's own default, `select.trans = "M"`, the four monomolecular forms), or a list of codes such as `0,5,7`. (ResistanceGA also treats a Ricker-family fit with a shape above 5 as no effect; `ResistNet` keeps it.) Monotone curves cannot express a hump-shaped effect, but they are less able to fit noise. In the selection study (50 sites, ~1000 RAD loci after filtering, `--likelihood locus`, threshold 6), the false variables selected with all nine transformations had a Ricker-family transformation, mostly with a small shape (all but one, which stood in for a correlated true variable): on the 0-10 scale a Ricker with shape 1 peaks at 1 and is near 0 by 5, close to an on/off switch for the few reaches where a skewed variable is low but not zero. Over 57 simulated datasets with no effect or two monotone effects, `monotone` selected 1 false variable against 2 (in 2 datasets) with `all`. Both missed the two true variables in one dataset, where dropping them together cost 4.6 AIC with `monotone` and 8.7 with `all`, less than the 12 two variables must earn. It found the same model for the real Neosho madtom data (lake volume, inverse monomolecular). Its cost is hump-shaped effects (Ricker, shape 3): a strong hump on pasture alone was found in 6 of 6 datasets with `all` and in none with `monotone`; one on forest alone in 6 of 6 and 5 of 6 (a monomolecular curve can follow part of a hump); a weaker hump on pasture beside a decreasing forest effect in 6 of 13 and none.
+`--transforms` sets which transformations are searched, in the TPE search, in `--gridSearch` and in the stepwise selection (see [Variable selection](#selection)): `monotone` (the default: no transformation and the four monomolecular forms, codes 0 and 5-8, as ResistanceGA's own default, `select.trans = "M"`), `all` (no transformation and the eight Ricker and monomolecular forms, as ResistanceGA's `select.trans = "A"`), or a list of codes such as `0,5,7`. (ResistanceGA also treats a Ricker-family fit with a shape above 5 as no effect; `ResistNet` keeps it.) Monotone curves cannot express a hump-shaped effect, but they are less able to fit noise; use `all` where a hump (an effect strongest at intermediate values) is plausible. In the selection study (50 sites, ~1000 RAD loci after filtering, `--likelihood locus`, threshold 6), the false variables selected with all nine transformations had a Ricker-family transformation, mostly with a small shape (all but one, which stood in for a correlated true variable): on the 0-10 scale a Ricker with shape 1 peaks at 1 and is near 0 by 5, close to an on/off switch for the few reaches where a skewed variable is low but not zero. Over 57 simulated datasets with no effect or two monotone effects, `monotone` selected 1 false variable against 2 (in 2 datasets) with `all`. Both missed the two true variables in one dataset, where dropping them together cost 4.6 AIC with `monotone` and 8.7 with `all`, less than the 12 two variables must earn. It found the same model for the real Neosho madtom data (lake volume, inverse monomolecular). Its cost is hump-shaped effects (Ricker, shape 3): a strong hump on pasture alone was found in 6 of 6 datasets with `all` and in none with `monotone`; one on forest alone in 6 of 6 and 5 of 6 (a monomolecular curve can follow part of a hump); a weaker hump on pasture beside a decreasing forest effect in 6 of 13 and none.
 
 Each of the `-r,--reps` chains is independent, and up to `-i,--max_iter` x `-r,--reps` models will be evaluated in total. Because the best model from each chain is retained in the Hall of Fame, `-r,--reps` also sets the number of models available for model-averaging. `-t,--procs` only sets how many models are evaluated in parallel.
 
