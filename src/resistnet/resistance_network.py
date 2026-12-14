@@ -914,6 +914,21 @@ class ResistanceNetwork:
         (transform.transform01_values: the same arithmetic, without
         pandas' overhead); columns with missing values take transform().
         """
+        return self._transformed_entry(variable, transformation, shape)[0]
+
+    def _transformed_array(self, variable, transformation, shape):
+        """
+        _transformed() as a float array: the same values, from the same
+        cache (for the likelihood's many evaluations, see
+        edge_resistances_array()).
+        """
+        return self._transformed_entry(variable, transformation, shape)[1]
+
+    def _transformed_entry(self, variable, transformation, shape):
+        """
+        The cache behind _transformed() and _transformed_array(): the
+        transformed column as a pd.Series and as a float array.
+        """
         t = max(0, int(transformation))
         key = (variable, t, float(shape))
         # tied to the predictors table: a new one (initialize_predictors(),
@@ -931,6 +946,7 @@ class ResistanceNetwork:
                  else trans.transform01_values(x, t, shape))
             y = (self.transform(col, transformation, shape) if v is None
                  else pd.Series(v, index=col.index, name=col.name))
+            y = (y, y.to_numpy(dtype=float))
             # about 16 MB of cached values at most
             if len(cache) >= max(64, 2_000_000 // max(len(x), 1)):
                 cache.clear()
@@ -1127,6 +1143,51 @@ class ResistanceNetwork:
         surface = self.resistance_surface(individual)
         if surface is None:
             return None
+        return surface * self._lengths
+
+    def edge_resistances_array(self, individual):
+        """
+        edge_resistances() as a float array, built on arrays: the same
+        arithmetic in the same order, so the same values, without pandas'
+        overhead (the stepwise selection's likelihood evaluates a model
+        thousands of times; see network_likelihood.Scorer). A subclass
+        that redefines the surface (e.g. SAMC's) takes its own
+        edge_resistances().
+
+        Args:
+            individual (list): Model specification, as for evaluate().
+
+        Returns:
+            np.ndarray: Resistance of each reach (None if no variable is
+                        selected).
+        """
+        cls = type(self)
+        base = ResistanceNetwork
+        if (cls.edge_resistances is not base.edge_resistances
+                or cls.resistance_surface is not base.resistance_surface
+                or cls._build_composite_surface
+                is not base._build_composite_surface
+                or cls._transformed is not base._transformed):
+            e = self.edge_resistances(individual)
+            return None if e is None else np.asarray(e, dtype=float)
+        n_att = self.num_attributes
+        on, weights = individual[0::n_att], individual[1::n_att]
+        trans_, shapes = individual[2::n_att], individual[3::n_att]
+        multi = None
+        total = 0.0
+        for i, variable in enumerate(self._predictors.columns):
+            if on[i] == 1:
+                var = self._transformed_array(variable, trans_[i], shapes[i])
+                weight = weights[i]
+                total += weight
+                if multi is None:
+                    multi = var * weight
+                else:
+                    multi += var * weight
+        if multi is None:
+            return None
+        multi = multi / total if total > 0 else multi * 0.0
+        surface = 1.0 + (self.max_resistance(individual) - 1.0) * multi
         return surface * self._lengths
 
     def _build_composite_surface(self, config):
