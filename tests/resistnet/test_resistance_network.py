@@ -641,3 +641,49 @@ def test_transformed_cache_follows_predictors(resistance_network_fixture):
     assert np.array_equal(b.to_numpy(),
                           net.transform(net._predictors[v], 5, 2.0)
                           .to_numpy())
+
+
+def test_edge_resistances_array_matches(
+        network_graph_path, shapefile_path, coords_path, inmat_path,
+        tmp_path):
+    # The likelihood's array path (edge_resistances_array) gives
+    # edge_resistances()'s values bit for bit, for any model (variables on
+    # and off, zero weights, every transformation, K = 1), and a subclass
+    # that redefines the surface (as SAMC's) keeps its own surface
+    V = ["run_mm_cyr", "for_pc_cse", "lkv_mc_usu"]
+    net = ResistanceNetwork(
+        network=network_graph_path, shapefile=shapefile_path,
+        coords=coords_path, variables=V, inmat=inmat_path,
+        agg_opts={v: "ARITH" for v in V}, pop_agg="ARITH",
+        reachid_col="HYRIV_ID", length_col="LENGTH_KM",
+        out=str(tmp_path / "out"), verbose=False)
+    rng = np.random.default_rng(3)
+    checked = 0
+    for _ in range(300):
+        ind = []
+        for _v in V:
+            ind += [int(rng.random() < 0.6),
+                    float(rng.choice([0.0, 1.0, rng.random()])),
+                    int(rng.integers(0, 9)), float(rng.uniform(1, 15))]
+        ind.append(float(rng.choice([1.0, 50.0, rng.uniform(1, 500)])))
+        ref = net.edge_resistances(ind)
+        got = net.edge_resistances_array(ind)
+        if ref is None:
+            assert got is None
+            continue
+        assert isinstance(got, np.ndarray)
+        assert np.array_equal(np.asarray(ref, float).view(np.uint64),
+                              got.view(np.uint64))
+        checked += 1
+    assert checked > 200
+
+    class Doubled(ResistanceNetwork):
+        def resistance_surface(self, individual):
+            return 2.0 * super().resistance_surface(individual)
+    other = object.__new__(Doubled)
+    other.__dict__.update(net.__dict__)
+    ind = [1, 0.5, 5, 2.0, 1, 0.5, 7, 3.0, 0, 1.0, 0, 1.0, 50.0]
+    assert np.array_equal(other.edge_resistances_array(ind),
+                          np.asarray(other.edge_resistances(ind), float))
+    assert np.allclose(other.edge_resistances_array(ind),
+                       2.0 * net.edge_resistances_array(ind))

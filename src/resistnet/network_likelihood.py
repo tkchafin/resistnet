@@ -143,7 +143,10 @@ class Scorer:
     def resistances(self, spec, K):
         if not spec:
             return self.lengths
-        e = self.net.edge_resistances(self.ind(spec, K))
+        # the array path where the network has it (the same values as
+        # edge_resistances(), without pandas' overhead)
+        er = getattr(self.net, "edge_resistances_array", None)
+        e = (er or self.net.edge_resistances)(self.ind(spec, K))
         if e is None:
             return None
         e = np.asarray(e, float)
