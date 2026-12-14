@@ -26,7 +26,11 @@ until neither applies, then swaps (each selected variable replaced by one of
 its likely stand-ins), then a two-move check: two variables dropped together
 (a pair can each cost more than thr to drop and less than 2 thr together),
 or a variable dropped and another swapped (a stand-in can be held in place
-by an extra variable when neither move helps alone).
+by an extra variable when neither move helps alone); and then, if nothing
+else applies, a pair add: two variables added together (two variables can
+each fail to gain thr when added alone yet gain more than 2 thr together;
+in the simulations, forest and GDP each gained nothing alone, from distance
+alone or from a stand-in, and 20 to 40 AIC together).
 
 When the transformations searched exclude the Ricker family (the default,
 --transforms monotone), a hump check follows (hump_check()): each candidate's
@@ -58,6 +62,7 @@ NREF = 3    # candidates whose transforms are re-searched before a decision
 ALT = 4.0   # close alternatives: other models within this of the
 #             selection's criterion
 LA = 2.0    # two-move check for variables whose drop costs < thr + LA
+NPAIR = 4   # pair-add candidates whose transforms are re-searched
 
 
 class Model:
@@ -336,60 +341,126 @@ def lookahead(sc, m, V, thr, log, cache, corr):
     return best
 
 
-def search(sc, m, V, thr, log, cache, corr):
+def pair_add(sc, m, V, thr, log, cache, last, thr_final=None):
+    """Two variables added together, the forward counterpart of the
+    two-move check's pair drop: two variables can each fail to lower the
+    AIC by thr when added alone, yet lower it by more than 2 thr together.
+    Each pair of unselected variables is fitted once from the two
+    variables' fits in the last forward screen (last: {variable: model
+    with it added}), and the NPAIR best have their transforms re-searched;
+    each of these is also tried with one of m's variables dropped (a
+    stand-in the pair replaces). The best of these by the criterion at
+    thr_final (the selection's threshold, also in its first, lower-
+    threshold stage, so that a pair add cannot grow a model with weak
+    pairs) is returned if it lowers that criterion by at least EPS; it then
+    also lowers the criterion at thr <= thr_final (it has more variables
+    than m)."""
+    tf = thr if thr_final is None else max(thr, thr_final)
+    out = [v for v in V if v not in m.spec and v in last]
+    if len(out) < 2:
+        return None
+    res = {}
+    for i, a in enumerate(out):
+        for b in out[i + 1:]:
+            sp = dict(m.spec)
+            sp[a], sp[b] = last[a].spec[a], last[b].spec[b]
+            key = tuple(sorted(sp))
+            c = cache.get(key)
+            if c is None:
+                c = polish(sc, sp, max(last[a].K, last[b].K))
+                cache[key] = c
+            res[(a, b)] = c
+    res = refine(sc, res, NPAIR, cache)
+    cands = {}
+    for (a, b) in sorted(res, key=lambda x: res[x].aic)[:NPAIR]:
+        c = res[(a, b)]
+        cands[(a, b, None)] = c
+        for u in sorted(m.spec):
+            sp = {x: y for x, y in c.spec.items() if x != u}
+            key = tuple(sorted(sp))
+            d = cache.get(key)
+            if d is None:
+                d = polish(sc, sp, c.K)
+                cache[key] = d
+            cands[(a, b, u)] = d
+    (a, b, u), c = min(cands.items(), key=lambda kv: criterion(kv[1], tf))
+    d = criterion(c, tf) - criterion(m, tf)
+    log(f"pair add: +{a} +{b}" + (f" -{u}" if u else "")
+        + f" (AIC {c.aic - m.aic:+.2f}): criterion at {tf:g} {d:+.2f} "
+        + ("taken" if d < -EPS else "not taken"))
+    return c if d < -EPS else None
+
+
+def search(sc, m, V, thr, log, cache, corr, thr_final=None):
     """stepwise(), then swaps: each selected variable u replaced by each of
     its candidates (the 2 variables most correlated with it over the
     reaches, the 2 runners-up when it was added, the 2 best of the last
     forward screen), from the model without u; the best swap is taken if it
     lowers the AIC by more than 0.5 and the stepwise search resumes; then
-    the two-move check. Every accepted move lowers the criterion, so the
-    search ends."""
+    the two-move check; then the pair add (also from distance alone;
+    judged at thr_final, the selection's threshold). Every accepted move
+    lowers the criterion, so the search ends."""
     path = []
     runners = {}
     while True:
         m, p, last = stepwise(sc, m, V, thr, log, cache, runners)
         path += p
-        if not m.spec:
-            return m, path
-        top = sorted(last, key=lambda v: last[v].aic)[:2]
-        sw = {}
-        for u in sorted(m.spec):
-            out = [v for v in V if v not in m.spec]
-            cor = sorted(out, key=lambda v: -abs(corr.loc[u, v]))[:2]
-            cands = list(dict.fromkeys(cor + runners.get(u, []) + top))
-            cands = [v for v in cands if v in out]
-            sp = {x: y for x, y in m.spec.items() if x != u}
-            key = tuple(sorted(sp))
-            base = cache.get(key) or polish(sc, sp, m.K)
-            for v in cands:
-                c = add_var(sc, base, v)
-                k2 = c.vars()
-                if k2 in cache and cache[k2].aic < c.aic:
-                    c = cache[k2]
-                cache[k2] = c
-                sw[(u, v)] = c
-        if not sw:
-            return m, path
-        sw = refine(sc, sw, NREF, cache)
-        path.append(dict(step="swaps", base=list(m.vars()),
-                         all={f"{a}->{b}": round(sw[(a, b)].aic - m.aic, 2)
-                              for (a, b) in sorted(sw)}))
-        u, v = min(sw, key=lambda x: sw[x].aic)
-        c = sw[(u, v)]
-        d = c.aic - m.aic
-        path.append(dict(step="swap", out=u, inn=v, delta=round(d, 2)))
-        if d < -0.5:
-            log(f"swap -{u} +{v}: AIC {d:+.2f} taken")
-            m = tsearch(sc, c, log)
-            path.append(dict(step="now", **m.dump()))
-            continue
-        log(f"swap -{u} +{v}: AIC {d:+.2f} not taken")
-        c = lookahead(sc, m, V, thr, log, cache, corr)
+        if m.spec:
+            c = _swaps_and_lookahead(sc, m, V, thr, log, cache, corr, last,
+                                     runners, path)
+            if c is not None:
+                m = c
+                continue
+        c = pair_add(sc, m, V, thr, log, cache, last, thr_final)
         if c is not None:
-            path.append(dict(step="lookahead", **c.dump()))
+            path.append(dict(step="pair_add", **c.dump()))
             m = tsearch(sc, c, log)
             continue
         return m, path
+
+
+def _swaps_and_lookahead(sc, m, V, thr, log, cache, corr, last, runners,
+                         path):
+    """search()'s swaps, then the two-move check: the model taken (the
+    search resumes from it), or None."""
+    top = sorted(last, key=lambda v: last[v].aic)[:2]
+    sw = {}
+    for u in sorted(m.spec):
+        out = [v for v in V if v not in m.spec]
+        cor = sorted(out, key=lambda v: -abs(corr.loc[u, v]))[:2]
+        cands = list(dict.fromkeys(cor + runners.get(u, []) + top))
+        cands = [v for v in cands if v in out]
+        sp = {x: y for x, y in m.spec.items() if x != u}
+        key = tuple(sorted(sp))
+        base = cache.get(key) or polish(sc, sp, m.K)
+        for v in cands:
+            c = add_var(sc, base, v)
+            k2 = c.vars()
+            if k2 in cache and cache[k2].aic < c.aic:
+                c = cache[k2]
+            cache[k2] = c
+            sw[(u, v)] = c
+    if not sw:
+        return None
+    sw = refine(sc, sw, NREF, cache)
+    path.append(dict(step="swaps", base=list(m.vars()),
+                     all={f"{a}->{b}": round(sw[(a, b)].aic - m.aic, 2)
+                          for (a, b) in sorted(sw)}))
+    u, v = min(sw, key=lambda x: sw[x].aic)
+    c = sw[(u, v)]
+    d = c.aic - m.aic
+    path.append(dict(step="swap", out=u, inn=v, delta=round(d, 2)))
+    if d < -0.5:
+        log(f"swap -{u} +{v}: AIC {d:+.2f} taken")
+        m = tsearch(sc, c, log)
+        path.append(dict(step="now", **m.dump()))
+        return m
+    log(f"swap -{u} +{v}: AIC {d:+.2f} not taken")
+    c = lookahead(sc, m, V, thr, log, cache, corr)
+    if c is not None:
+        path.append(dict(step="lookahead", **c.dump()))
+        return tsearch(sc, c, log)
+    return None
 
 
 THR0 = 2.0  # the first stage's threshold
@@ -527,7 +598,8 @@ def _select(sc, start_spec, start_K, V, thr, lg):
     starts.append(("distance", m0))
     lg(f"== threshold {thr0:g}")
     for name, m in starts:
-        ends[name], paths[name] = search(sc, m, V, thr0, lg, cache, corr)
+        ends[name], paths[name] = search(sc, m, V, thr0, lg, cache, corr,
+                                         thr_final=thr)
         lg(f"end ({name}): {list(ends[name].vars()) or 'distance'} AIC "
            f"{ends[name].aic:.2f} criterion "
            f"{criterion(ends[name], thr0):.2f}")
