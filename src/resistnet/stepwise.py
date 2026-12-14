@@ -62,7 +62,7 @@ NREF = 3    # candidates whose transforms are re-searched before a decision
 ALT = 4.0   # close alternatives: other models within this of the
 #             selection's criterion
 LA = 2.0    # two-move check for variables whose drop costs < thr + LA
-NPAIR = 4   # pair-add candidates whose transforms are re-searched
+NPAIR = 8   # pair-add candidates whose transforms are re-searched
 
 
 class Model:
