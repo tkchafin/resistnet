@@ -154,6 +154,31 @@ def test_select_alternatives():
     assert not any("close alternatives" in s for s in msgs)
 
 
+def test_select_pair_add():
+    # a and b gain nothing alone and 20 together: one-at-a-time steps from
+    # distance alone never reach them; the pair add does (criterion at 6:
+    # 100 - 20 + 12 = 92 against 100)
+    sc = SetScorer({"a": 0.0, "b": 0.0, "ab": 20.0, "c": 0.0, "d": 0.0})
+    msgs = []
+    r = sw.select(sc, {}, 20.0, thr=6.0, log=msgs.append)
+    assert r["model"].vars() == ("a", "b")
+    assert any("pair add: +a +b" in s and "taken" in s for s in msgs)
+    # A stand-in s (gains 10 alone; a or b beside it gains nothing): from
+    # distance the search takes s; the pair add with s dropped reaches the
+    # pair (92 against 96 for s)
+    sc = SetScorer({"a": 0.0, "b": 0.0, "s": 10.0, "ab": 20.0,
+                    "abs": 21.0, "c": 0.0})
+    msgs = []
+    r = sw.select(sc, {}, 20.0, thr=6.0, log=msgs.append)
+    assert r["model"].vars() == ("a", "b")
+    assert r["stages"]["2"]["vars"] == ["a", "b"]
+    assert any("pair add: +a +b -s" in s for s in msgs)
+    # A pair gaining less than 2 thr together is not added (100 - 11 + 12)
+    sc = SetScorer({"a": 0.0, "b": 0.0, "ab": 11.0, "c": 0.0})
+    r = sw.select(sc, {}, 20.0, thr=6.0, log=lambda s: None)
+    assert r["model"].vars() == ()
+
+
 def test_select_both_ends_rethresholded():
     # threshold 2: the TPE start ends at the truth {a, b} (criterion 86),
     # distance alone at {a, c, d} (83, lower; each of its variables costs
