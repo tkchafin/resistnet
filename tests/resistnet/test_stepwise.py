@@ -312,6 +312,39 @@ def test_hump_check():
     assert sc.transforms == MONOTONE        # restored
 
 
+def test_rerun_with_humps():
+    # the hump check finds "a" (Ricker form 2) beside the monotone
+    # selection "b": the rerun with the Ricker family selects both
+    from resistnet.params import MONOTONE
+    sc = FakeScorer({"a": 20.0, "b": 8.0, "c": 0.0},
+                    {"a": 2, "b": 5, "c": 0})
+    sc.transforms = MONOTONE
+    r = sw.select(sc, {}, 5.0, thr=6.0, log=lambda s: None)
+    hc = sw.hump_check(sc, r["model"])
+    res, hr = sw.rerun_with_humps(sc, r, hc, thr=6.0, log=lambda s: None)
+    assert res["model"].vars() == ("a", "b")
+    assert res["model"].spec["a"][1] == 2 and res["model"].spec["b"][1] == 5
+    assert hr["kept"] == "rerun"
+    assert hr["start"] == dict(variable="a", kind="add",
+                               spec=hc["a"]["spec"])
+    assert hr["first"]["selected"] == ["b"]
+    assert hr["rerun"]["selected"] == ["a", "b"]
+    assert hr["rerun"]["criterion"] == pytest.approx(
+        hr["first"]["criterion"] - 14.0, abs=0.3)
+    assert set(sc.transforms) == set(range(9))
+    assert hr["transforms"] == list(range(9))
+    # no humped effect (a start that gains nothing): the rerun ends at the
+    # first selection again, which is kept, with its transformations
+    sc = FakeScorer({"b": 8.0, "c": 0.0}, {"b": 5, "c": 0})
+    sc.transforms = MONOTONE
+    r = sw.select(sc, {}, 5.0, thr=6.0, log=lambda s: None)
+    fake = {"c": dict(gain=6.0, kind="add", spec=[1.0, 2, 1.0])}
+    res, hr = sw.rerun_with_humps(sc, r, fake, thr=6.0, log=lambda s: None)
+    assert hr["rerun"]["selected"] == ["b"]
+    assert hr["kept"] == "first" and res is r
+    assert sc.transforms == MONOTONE
+
+
 def test_run_selection_hump_check(net, tmp_path):
     # only without the Ricker family; the bundled network's distances were
     # simulated under a Ricker form (transform 3)
@@ -326,12 +359,31 @@ def test_run_selection_hump_check(net, tmp_path):
     out = json.load(open(f"{prefix}.selection.json"))
     assert list(out["hump_check"]) == ["dor_pc_pva"]
     hc = out["hump_check"]["dor_pc_pva"]
-    assert hc["kind"] == ("swap" if "dor_pc_pva" in res["model"].spec
-                          else "add")
+    first = out["hump_rerun"]["first"]["selected"]   # before the rerun
+    assert hc["kind"] == ("swap" if "dor_pc_pva" in first else "add")
+    assert res["model"].vars() == tuple(out["selected"])
     assert hc["spec"][1] in sw.RICKER and hc["gain"] > 0
     log = open(f"{prefix}.selection.log").read()
     assert "hump check" in log
     assert ("Note: with a humped" in log) == (hc["gain"] >= 6.0)
+    # the gain is at least the threshold here: the selection is rerun with
+    # the Ricker family, and the selection kept is written
+    assert hc["gain"] >= 6.0
+    hr = out["hump_rerun"]
+    assert "== hump rerun" in log and "Hump rerun " in log
+    assert hr["start"]["variable"] == "dor_pc_pva"
+    assert out["selected"] == hr[hr["kept"]]["selected"]
+    assert out["aic"] == pytest.approx(hr[hr["kept"]]["aic"], abs=1e-3)
+    assert (out["transforms"] == list(range(9))) == (hr["kept"] == "rerun")
+    # the rerun off: the first selection and the note only
+    sw.run_selection(net, prefix, likelihood="reach", thr=6.0,
+                     verbose=False, transforms=MONOTONE, hump_rerun=False)
+    out = json.load(open(f"{prefix}.selection.json"))
+    assert "hump_rerun" not in out
+    assert out["selected"] == hr["first"]["selected"]
+    log = open(f"{prefix}.selection.log").read()
+    assert "rerun with --transforms all" in log
+    assert "== hump rerun" not in log
     # all transformations: no check
     sw.run_selection(net, prefix, likelihood="reach", thr=6.0,
                      verbose=False)

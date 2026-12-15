@@ -35,8 +35,11 @@ alone or from a stand-in, and 20 to 40 AIC together).
 When the transformations searched exclude the Ricker family (the default,
 --transforms monotone), a hump check follows (hump_check()): each candidate's
 AIC gain with a humped (Ricker-family) transformation, added to the
-selected model or in place of a selected variable's own. It changes nothing
-in the selection; a gain of at least thr is reported as a note.
+selected model or in place of a selected variable's own. Where a gain is at
+least thr, the selection is rerun with the Ricker family added
+(rerun_with_humps(), unless run_selection's hump_rerun is off), from the
+selected model with that humped form and from distance alone, and the
+rerun's selection is kept if its criterion is lower.
 
 The selection also lists the close alternatives: every other set of
 variables fitted during the search whose criterion is within ALT of the
@@ -699,6 +702,56 @@ def hump_check(sc, m, variables=None, log=_quiet):
     return dict(sorted(out.items(), key=lambda kv: -kv[1]["gain"]))
 
 
+def rerun_with_humps(sc, res, hc, thr=6.0, log=print):
+    """
+    After a hump check whose largest gain is at least thr: the selection
+    rerun with the Ricker family added to the transformations searched,
+    from the selected model with that variable's humped form (added, or in
+    place of its own) and from distance alone (select()). The rerun's
+    selection is kept if its criterion (AIC + thr per variable) is lower
+    than the first selection's (by EPS, as a move); sc.transforms is left
+    at the set of the selection kept.
+
+    Args:
+        sc: a network_likelihood scorer (its transforms: the first
+            selection's).
+        res (dict): the first selection (select()).
+        hc (dict): its hump check (hump_check(), largest gain first).
+        thr (float): AIC threshold per variable of the selection.
+        log (callable): progress messages.
+
+    Returns:
+        tuple: (the selection kept, a summary for selection.json:
+                "start", "transforms", "first", "rerun", "kept")
+    """
+    m = res["model"]
+    v, x = next(iter(hc.items()))
+    spec = dict(m.spec)
+    spec[v] = tuple(x["spec"])
+    first = tuple(codes(sc))
+    both = tuple(sorted(set(first) | set(RICKER)))
+    sc.transforms = both
+    res2 = select(sc, spec, m.K, thr=thr, log=log)
+
+    def crit(r):
+        return r["model"].aic + thr * len(r["model"].spec)
+
+    def short(r):
+        return dict(selected=list(r["model"].vars()),
+                    aic=round(r["model"].aic, 3),
+                    criterion=round(crit(r), 3),
+                    drop_costs=r["drop_costs"], model=r["model"].dump(),
+                    from_start=r["from_start"], seconds=r.get("seconds"))
+    keep = crit(res2) < crit(res) - EPS
+    if not keep:
+        sc.transforms = first
+    summary = dict(start=dict(variable=v, kind=x["kind"],
+                              spec=list(x["spec"])),
+                   transforms=list(both), first=short(res),
+                   rerun=short(res2), kept="rerun" if keep else "first")
+    return (res2 if keep else res), summary
+
+
 def write_selection(res, info, prefix, net, sc):
     """
     <prefix>.selection.json (everything), <prefix>.selected.tsv (the
@@ -721,6 +774,8 @@ def write_selection(res, info, prefix, net, sc):
         out["alternatives_within"] = ALT
     if "hump_check" in res:
         out["hump_check"] = res["hump_check"]
+    if "hump_rerun" in res:
+        out["hump_rerun"] = res["hump_rerun"]
     with open(f"{prefix}.selection.json", "w") as fh:
         json.dump(out, fh, indent=1)
     rows = [dict(variable=v, weight=x[0], transform=int(x[1]), shape=x[2],
@@ -761,7 +816,8 @@ def start_model(hof_file, cols):
 
 
 def run_selection(net, prefix, likelihood="locus", thr=6.0,
-                  components=None, verbose=True, transforms=None):
+                  components=None, verbose=True, transforms=None,
+                  hump_rerun=True):
     """
     Stepwise selection after a TPE search of the resistance model: from
     the search's best model (<prefix>.HallOfFame.tsv) and from distance
@@ -770,7 +826,11 @@ def run_selection(net, prefix, likelihood="locus", thr=6.0,
     <prefix>.selected.edgeResistance.tsv and
     <prefix>.selected.modelSpec.json (write_selection()). transforms: the
     transformation codes searched (None: all, 0-8; the CLI passes
-    --transforms, whose default is monotone, params.MONOTONE).
+    --transforms, whose default is monotone, params.MONOTONE). Without
+    the Ricker family, a hump check follows (hump_check()) and, where a
+    humped form gains at least thr and hump_rerun is on (the default; the
+    CLI's --no_hump_rerun turns it off), the selection is rerun with the
+    Ricker family added (rerun_with_humps()).
 
     Returns:
         dict: select()'s result, or None if selection does not apply.
@@ -802,19 +862,46 @@ def run_selection(net, prefix, likelihood="locus", thr=6.0,
             log("== hump check (Ricker-family transformations, not "
                 "searched above)")
             hc = hump_check(sc, res["model"], log=log)
-            res["hump_check"] = hc
             big = {v: x for v, x in hc.items() if x["gain"] >= thr}
             if big:
                 how = {"add": "added", "swap": "as its transformation"}
                 desc = ", ".join(
                     f"{v} ({how[x['kind']]}: AIC -{x['gain']:.1f})"
                     for v, x in big.items())
-                log(f"Note: with a humped (Ricker-family) transformation, "
-                    f"{desc} would improve the selected model by at least "
-                    f"the threshold ({thr:g}). The transformations "
-                    "searched cannot express an effect strongest (or "
-                    "weakest) at intermediate values; if one is plausible, "
-                    "rerun with --transforms all.")
+                note = (f"Note: with a humped (Ricker-family) "
+                        f"transformation, {desc} would improve the selected "
+                        f"model by at least the threshold ({thr:g}). The "
+                        "transformations searched cannot express an effect "
+                        "strongest (or weakest) at intermediate values")
+            if big and hump_rerun:
+                log(note + "; the selection is rerun with the Ricker family "
+                    "added.")
+                v0 = next(iter(big))
+                log(f"== hump rerun (Ricker-family transformations added): "
+                    f"from the selected model with {v0}'s humped form, and "
+                    "from distance alone")
+                first = res["model"]
+                res, hr = rerun_with_humps(sc, res, hc, thr=thr, log=log)
+                res["hump_rerun"] = hr
+                info["transforms"] = list(codes(sc))
+                r2 = hr["rerun"]
+                if hr["kept"] == "rerun":
+                    log(f"Hump rerun kept: "
+                        f"{' + '.join(r2['selected']) or 'distance alone'} "
+                        f"(criterion {r2['criterion']:.2f}, against "
+                        f"{hr['first']['criterion']:.2f} for the first "
+                        f"selection, "
+                        f"{' + '.join(first.vars()) or 'distance alone'}).")
+                else:
+                    log(f"Hump rerun not kept: its selection "
+                        f"({' + '.join(r2['selected']) or 'distance alone'}"
+                        f", criterion {r2['criterion']:.2f}) is not lower "
+                        f"than the first's "
+                        f"({hr['first']['criterion']:.2f}).")
+            elif big:
+                log(note + "; if one is plausible, rerun with --transforms "
+                    "all.")
+            res["hump_check"] = hc
         write_selection(res, info, prefix, net, sc)
     finally:
         logf.close()
