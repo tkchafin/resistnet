@@ -971,13 +971,40 @@ def _selection_parts(run):
             desc = ", ".join(
                 f"{html.escape(v)} ({how.get(x['kind'], x['kind'])}: "
                 f"{float(x['gain']):.1f})" for v, x in big.items())
-            parts.append(
-                "<p><b>Hump check:</b> with a humped (Ricker-family) "
-                f"transformation, {desc} would improve the selected model's "
-                f"AIC by at least the threshold ({thr:g}). The "
-                "transformations searched cannot express an effect "
-                "strongest (or weakest) at intermediate values; if one is "
-                "plausible, rerun with --transforms all.</p>")
+            hr = sel.get("hump_rerun")
+            if hr:
+                first, rerun = hr["first"], hr["rerun"]
+                fv = " + ".join(first["selected"]) or "distance alone"
+                rv = " + ".join(rerun["selected"]) or "distance alone"
+                if hr.get("kept") == "rerun":
+                    after = (
+                        f"Its selection, {html.escape(rv)} (criterion "
+                        f"{float(rerun['criterion']):.2f}), is the model "
+                        "above, in place of the first selection, "
+                        f"{html.escape(fv)} (criterion "
+                        f"{float(first['criterion']):.2f}).")
+                else:
+                    after = (
+                        f"Its selection, {html.escape(rv)} (criterion "
+                        f"{float(rerun['criterion']):.2f}), was not lower "
+                        "than the first's, so the model above is the "
+                        "first selection.")
+                parts.append(
+                    "<p><b>Hump check:</b> with a humped (Ricker-family) "
+                    f"transformation, {desc} improved the first selection's "
+                    f"AIC by at least the threshold ({thr:g}), so the "
+                    "selection was rerun with the Ricker family added to "
+                    "the transformations searched (from the first "
+                    "selection with that humped form, and from distance "
+                    f"alone). {after}</p>")
+            else:
+                parts.append(
+                    "<p><b>Hump check:</b> with a humped (Ricker-family) "
+                    f"transformation, {desc} would improve the selected "
+                    f"model's AIC by at least the threshold ({thr:g}). The "
+                    "transformations searched cannot express an effect "
+                    "strongest (or weakest) at intermediate values; if one "
+                    "is plausible, rerun with --transforms all.</p>")
         else:
             v, x = max(hc.items(), key=lambda i: float(i[1]["gain"]))
             parts.append(

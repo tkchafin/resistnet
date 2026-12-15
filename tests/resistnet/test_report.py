@@ -178,8 +178,26 @@ def test_report_selected_model(tmp_path):
     assert "<td class=\"\">a + b</td>" in page      # close alternatives
     assert ">1 other model<" in page
     assert "<b>Hump check:</b>" in page and "a (added: 7.5)" in page
+    assert "rerun with --transforms all" in page
     assert "The selected model's response" in page
     assert "Selected model: resistance" in page     # map layer
+
+    # With the hump rerun: its outcome, kept or not
+    run = RunOutputs(prefix, "resistance")
+    run.selection["hump_rerun"] = {
+        "start": {"variable": "a", "kind": "add", "spec": [0.5, 2, 1.0]},
+        "transforms": list(range(9)),
+        "first": {"selected": [], "criterion": -570.0},
+        "rerun": {"selected": ["a", v], "criterion": -578.0},
+        "kept": "rerun"}
+    text = "".join(_selection_parts(run))
+    assert "the selection was rerun with the Ricker family" in text
+    assert f"a + {v} (criterion -578.00), is the model above" in text
+    assert "the first selection, distance alone (criterion -570.00)" in text
+    assert "rerun with --transforms all" not in text
+    run.selection["hump_rerun"]["kept"] = "first"
+    text = "".join(_selection_parts(run))
+    assert "was not lower than the first" in text
 
     # A hump check without a gain of thr; no close alternative; distance
     # alone selected

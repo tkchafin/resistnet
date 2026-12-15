@@ -155,7 +155,8 @@ def main():
                           thr=params.select_thr,
                           components=locus_components(params),
                           verbose=True,
-                          transforms=params.transform_codes)
+                          transforms=params.transform_codes,
+                          hump_rerun=not params.no_hump_rerun)
         runs[model] = (network, runner, prefix)
 
     # Step 3: With both models, rank their models together

@@ -239,6 +239,14 @@ class parseArgs:
             )
         )
         parser.add_argument(
+            '--no_hump_rerun', action='store_true',
+            help=('Without the Ricker family (e.g. --transforms monotone), '
+                  'the selection is followed by a hump check, and where a '
+                  'humped form of a variable gains at least --select_thr '
+                  'the selection is rerun with the Ricker family added; '
+                  'this turns the rerun off (the check is still reported)')
+        )
+        parser.add_argument(
             '--select_thr', type=float, default=6.0,
             help=('AIC threshold per variable in the stepwise selection: a '
                   'variable must improve the AIC by this much to enter and '
