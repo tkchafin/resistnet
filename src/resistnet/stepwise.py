@@ -24,9 +24,10 @@ alone, first at a low threshold (2), then each end at thr, and keeps the
 selection with the lower criterion. Each run is backward and forward steps
 until neither applies, then swaps (each selected variable replaced by one of
 its likely stand-ins), then a two-move check: two variables dropped together
-(a pair can each cost more than thr to drop and less than 2 thr together),
-or a variable dropped and another swapped (a stand-in can be held in place
-by an extra variable when neither move helps alone); and then, if nothing
+(a pair can each cost more than thr to drop and less than 2 thr together;
+only when the Ricker family is searched, see pair_drop()), or a variable
+dropped and another swapped (a stand-in can be held in place by an extra
+variable when neither move helps alone); and then, if nothing
 else applies, a pair add: two variables added together (two variables can
 each fail to gain thr when added alone yet gain more than 2 thr together;
 in the simulations, forest and GDP each gained nothing alone, from distance
@@ -287,33 +288,47 @@ def stepwise(sc, m, V, thr, log, cache, runners):
             return m, path, last
 
 
+def pair_drop(sc):
+    """Whether the two-move check drops two variables together: only when
+    the Ricker family is among the transformations searched (--transforms
+    all, or the hump rerun). In the simulation study the pair drop decided
+    the result only where both starts ended holding the pair: with all nine
+    transformations in 3 of 97 datasets at 50 sites (two false pairs
+    removed, one true pair lost); with the monotone set never at 50 sites
+    (97 datasets, 48 more with misspecified data) and in 2 of 150 at 10-34
+    sites, both times losing the true pair (forest + GDP or population,
+    joint cost 8-12 against the 12 the criterion asks of two variables)."""
+    return bool(set(codes(sc)) & set(RICKER))
+
+
 def lookahead(sc, m, V, thr, log, cache, corr):
     """Two-move check at the end of a search: (1) each pair of variables
     dropped together (two variables can each cost more than thr to drop
-    but less than 2 thr together: a pair fitting the same noise); (2) for
-    each variable whose drop costs less than thr + LA, drop it, then try
-    each remaining variable's 2 most correlated replacements (a stand-in
-    held in place by an extra variable). The best such model is returned if
-    it lowers the criterion by at least EPS."""
+    but less than 2 thr together: a pair fitting the same noise; only when
+    pair_drop(sc)); (2) for each variable whose drop costs less than
+    thr + LA, drop it, then try each remaining variable's 2 most correlated
+    replacements (a stand-in held in place by an extra variable). The best
+    such model is returned if it lowers the criterion by at least EPS."""
     if len(m.spec) < 2:
         return None
     cur = criterion(m, thr)
     best = None
     vs = sorted(m.spec)
-    pairs = {}
-    for i, v in enumerate(vs):
-        for u in vs[i + 1:]:
-            sp = {x: y for x, y in m.spec.items() if x not in (u, v)}
-            key = tuple(sorted(sp))
-            c = cache.get(key) or polish(sc, sp, m.K)
-            cache.setdefault(key, c)
-            pairs[(v, u)] = c
-    pairs = refine(sc, pairs, 2, cache)
-    (v, u), c = min(pairs.items(), key=lambda kv: kv[1].aic)
-    log(f"two-move check: -{v} -{u} (cost {c.aic - m.aic:+.2f}): "
-        f"criterion {criterion(c, thr) - cur:+.2f}")
-    if criterion(c, thr) < cur - EPS:
-        best = c
+    if pair_drop(sc):
+        pairs = {}
+        for i, v in enumerate(vs):
+            for u in vs[i + 1:]:
+                sp = {x: y for x, y in m.spec.items() if x not in (u, v)}
+                key = tuple(sorted(sp))
+                c = cache.get(key) or polish(sc, sp, m.K)
+                cache.setdefault(key, c)
+                pairs[(v, u)] = c
+        pairs = refine(sc, pairs, 2, cache)
+        (v, u), c = min(pairs.items(), key=lambda kv: kv[1].aic)
+        log(f"two-move check: -{v} -{u} (cost {c.aic - m.aic:+.2f}): "
+            f"criterion {criterion(c, thr) - cur:+.2f}")
+        if criterion(c, thr) < cur - EPS:
+            best = c
     for v in vs:
         sp = {x: y for x, y in m.spec.items() if x != v}
         key = tuple(sorted(sp))
