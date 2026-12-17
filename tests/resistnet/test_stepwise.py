@@ -121,6 +121,24 @@ def test_select_pair_drop():
     assert any("two-move check: -a -b" in s for s in msgs)
 
 
+def test_no_pair_drop_under_monotone():
+    # the same pair under the monotone set (no Ricker family): the pair is
+    # not dropped together (in the simulations it only ever removed true
+    # pairs there), so both starts' end, a + b, is kept
+    from resistnet.params import MONOTONE
+    sc = SetScorer({"a": 2.2, "b": 2.2, "ab": 9.2, "c": 0.0, "d": 0.0})
+    sc.transforms = MONOTONE
+    assert not sw.pair_drop(sc)
+    msgs = []
+    r = sw.select(sc, {"a": (1.0, 0, 3.0), "b": (1.0, 0, 3.0)}, 20.0,
+                  thr=6.0, log=msgs.append)
+    assert r["model"].vars() == ("a", "b")
+    assert not any("two-move check: -a -b" in s for s in msgs)
+    # the Ricker family searched (all, or the hump rerun's set): dropped
+    sc.transforms = tuple(sorted(set(MONOTONE) | set(sw.RICKER)))
+    assert sw.pair_drop(sc)
+
+
 def test_select_alternatives():
     # the pair drop's case: distance alone is selected (criterion 100); the
     # pair {a, b} (102.8) and each alone (103.8) are close alternatives;
